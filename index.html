@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f50">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dieta">
+<title>Dieta</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1 id="title">Oggi</h1></header>
+<main id="view"></main>
+<nav id="tabs">
+  <button data-tab="day">🍽️<span>Diario</span></button>
+  <button data-tab="week">📅<span>Settimana</span></button>
+  <button data-tab="foods">🥕<span>Cibi</span></button>
+  <button data-tab="profile">👤<span>Scheda</span></button>
+  <button data-tab="settings">⚙️<span>Opzioni</span></button>
+</nav>
+<dialog id="dlg"><div id="dlg-body"></div></dialog>
+<div id="toast" role="status"></div>
+<script src="foods.js"></script>
+<script src="core.js"></script>
+<script src="ai.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

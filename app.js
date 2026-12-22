@@ -1,0 +1,428 @@
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = v => { const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : null; };
+const fmt = v => v >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => iso(new Date());
+const addDays = (s, n) => { const d = new Date(s + "T12:00"); d.setDate(d.getDate() + n); return iso(d); };
+const nice = s => new Date(s + "T12:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const MEALS = ["Colazione", "Pranzo", "Cena", "Spuntino"];
+
+// ---------- dati ----------
+const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], ai: { provider: "gemini", key: "", model: "", base: "" } };
+let db = load();
+function load() {
+  try { return { ...structuredClone(DEFAULT), ...JSON.parse(localStorage.getItem("dieta") || "{}") }; }
+  catch { return structuredClone(DEFAULT); }
+}
+function save() {
+  try { localStorage.setItem("dieta", JSON.stringify(db)); }
+  catch { toast("Non riesco a salvare: memoria del browser piena o bloccata."); }
+}
+const day = date => db.days[date] || { entries: [], done: false };
+function editDay(date) { return db.days[date] ||= { entries: [], done: false }; }
+const catalog = () => [
+  ...db.custom.map(c => ({ name: c.name, cat: "I miei cibi", portion: c.portion || 100, alias: "", per100: c.per100, src: c.src })),
+  ...FOODS.map(f => ({ name: f[0], cat: f[1], portion: f[2], alias: f[3], per100: f[4], src: f[5] })),
+];
+const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function search(q) {
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  return catalog().filter(f => { const h = norm(f.name + " " + f.alias); return words.every(w => h.includes(w)); })
+    .sort((a, b) => words.length ? norm(b.name).startsWith(words[0]) - norm(a.name).startsWith(words[0]) : 0);
+}
+
+// ---------- interfaccia di base ----------
+let tab = "day", current = today(), toastTimer;
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 4000);
+}
+function openDialog(html) {
+  $("#dlg-body").innerHTML = `<div class="row"><span></span><button class="small fix" data-act="close">Chiudi</button></div>${html}`;
+  if (!$("#dlg").open) $("#dlg").showModal();
+}
+const closeDialog = () => $("#dlg").close();
+function render() {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  const titles = { day: current === today() ? "Oggi" : nice(current), week: "Settimana", foods: "Cibi", profile: "La mia scheda", settings: "Opzioni" };
+  $("#title").textContent = titles[tab];
+  $("#view").innerHTML = { day: viewDay, week: viewWeek, foods: viewFoods, profile: viewProfile, settings: viewSettings }[tab]();
+  if (tab === "foods") renderFoodList("");
+}
+
+// ---------- voti ----------
+const ready = () => profileComplete(db.profile);
+const needProfile = () => `<div class="card"><h2>Prima compila la scheda</h2><p>Senza sesso, età, peso e altezza non posso dirti quanto ti serve.</p><button class="primary" data-act="go" data-tab="profile">Compila la scheda</button></div>`;
+function nutrientList(rows) {
+  let html = "", group = "";
+  for (const r of rows) {
+    if (r.g !== group) { group = r.g; html += `<h3>${GROUPS[group]}</h3>`; }
+    const lv = r.status === "ok" ? `L${r.level}` : "";
+    const tag = r.status === "ok" ? `${LEVELS[r.level]}${r.hint ? " · " + r.hint : ""}`
+      : r.status === "incompleto" ? "dati incompleti" : "in corso";
+    const goal = r.type === "max" ? "max " : r.type === "min" ? "min " : "";
+    html += `<div class="nut"><div class="nut-top"><span>${r.n} <span class="mute">${fmt(r.amount)} / ${goal}${fmt(r.target)} ${r.u}</span></span><span class="tag ${lv}">${tag}</span></div><div class="bar"><i class="${lv}" style="width:${Math.min(100, r.ratio * 100)}%"></i></div></div>`;
+  }
+  return html;
+}
+function dayResult(date) {
+  const d = day(date), open = date === today() && !d.done;
+  const t = totals(d.entries);
+  const rows = evaluate(t, targetsFor(db.profile, db.overrides), db.profile.show, open);
+  return { d, open, rows, verdict: open || !d.entries.length ? null : overall(rows, t.sum.kcal, energy(db.profile).bmr) };
+}
+const verdictHtml = v => v ? `<div class="verdict L${v.level}">${LEVELS[v.level]}</div>${v.warning ? `<p class="warn">${v.warning}</p>` : ""}` : "";
+
+function viewDay() {
+  const d = day(current);
+  let html = `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
+  <button class="primary wide" data-act="add" style="margin:0 0 12px">+ Aggiungi cibo</button>`;
+  if (d.entries.length) {
+    html += `<div class="card">`;
+    for (const meal of MEALS) {
+      const list = d.entries.filter(e => e.meal === meal);
+      if (!list.length) continue;
+      html += `<h3>${meal}</h3><ul class="list">` + list.map(e => `<li data-act="entry" data-id="${esc(e.id)}"><span>${esc(e.name)} <span class="mute">${fmt(e.grams)} g${e.src === "ia" ? " · stima IA" : ""}</span></span><span class="mute">${e.per100[0] == null ? "?" : Math.round(e.per100[0] * e.grams / 100)} kcal</span></li>`).join("") + `</ul>`;
+    }
+    html += `</div>`;
+  }
+  if (!ready()) return html + needProfile();
+  const r = dayResult(current);
+  html += `<div class="card"><h2>Com'è andata</h2>${verdictHtml(r.verdict)}`;
+  if (!d.entries.length) html += `<p class="mute">Aggiungi quello che mangi per vedere i voti.</p>`;
+  else if (r.open) html += `<p class="mute">Giornata in corso: segnalo solo ciò che è già troppo.</p><button class="wide" data-act="done">Ho finito di mangiare per oggi</button>`;
+  else if (current === today()) html += `<button class="wide small" data-act="done">Riapri la giornata</button>`;
+  return html + nutrientList(r.rows) + `</div>`;
+}
+
+function viewWeek() {
+  if (!ready()) return needProfile();
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
+  const used = dates.filter(x => day(x).entries.length && (x < today() || day(x).done));
+  let html = `<div class="card"><div class="week">` + dates.map(x => {
+    const v = day(x).entries.length ? dayResult(x).verdict : null;
+    return `<button data-act="open-day" data-date="${x}" aria-label="${nice(x)}: ${v ? LEVELS[v.level] : "senza voto"}">${new Date(x + "T12:00").toLocaleDateString("it-IT", { weekday: "narrow" })} ${+x.slice(8)}<b class="${v ? "L" + v.level : ""}"></b></button>`;
+  }).join("") + `</div></div>`;
+  if (!used.length) return html + `<div class="card mute">Ancora nessuna giornata completa negli ultimi 7 giorni. Oggi conta dopo "Ho finito di mangiare".</div>`;
+  // media giornaliera: somma le giornate usate e divide
+  const all = totals(used.flatMap(x => day(x).entries));
+  for (const k in all.sum) all.sum[k] /= used.length;
+  const rows = evaluate(all, targetsFor(db.profile, db.overrides), db.profile.show, false);
+  const v = overall(rows, all.sum.kcal, energy(db.profile).bmr);
+  return html + `<div class="card"><h2>Media giornaliera</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${nutrientList(rows)}</div>`;
+}
+
+// ---------- aggiunta cibi ----------
+let pending = null; // cibo scelto nella finestra
+const mealNow = () => { const h = new Date().getHours(); return h < 11 ? "Colazione" : h < 15 ? "Pranzo" : h < 18 ? "Spuntino" : "Cena"; };
+const mealSelect = sel => `<label>Pasto<select id="meal">${MEALS.map(m => `<option ${m === sel ? "selected" : ""}>${m}</option>`).join("")}</select></label>`;
+
+function dialogAdd() {
+  openDialog(`<h2>Aggiungi cibo</h2>
+  <div class="row"><button data-act="ai-photo">📷 Foto</button><button data-act="ai-text">✍️ Descrivi</button></div>
+  <label>Cerca nel catalogo<input id="q" type="search" placeholder="es. pasta, mela, pizza" autocomplete="off"></label>
+  <ul class="list" id="results"></ul>
+  <button class="wide" data-act="new-food">Non c'è: crea un cibo</button>`);
+  renderResults("");
+}
+let results = [];
+function renderResults(q) {
+  results = search(q).slice(0, q ? 30 : 12);
+  $("#results").innerHTML = results.map((f, i) => `<li data-act="pick" data-i="${i}"><span>${esc(f.name)}</span><span class="mute">${f.per100[0] == null ? "?" : Math.round(f.per100[0])} kcal/100 g</span></li>`).join("")
+    || `<li>Nessun risultato</li>`;
+}
+function dialogGrams(food, entry) {
+  pending = { food, entry };
+  const g = entry ? entry.grams : food.portion;
+  openDialog(`<h2>${esc(food.name)}</h2>
+  <label>Grammi (o millilitri)<input id="grams" type="number" inputmode="decimal" min="1" value="${g}"></label>
+  <p class="mute">Non sai il peso? Scegli una porzione:</p>
+  <div class="row">${[["Piccola", .6], ["Media", 1], ["Grande", 1.5]].map(([n, m]) => `<button class="small" data-act="portion" data-g="${Math.round(food.portion * m)}">${n}<br><span class="mute">${Math.round(food.portion * m)} g</span></button>`).join("")}</div>
+  ${mealSelect(entry ? entry.meal : mealNow())}
+  ${food.src === "m" ? `<p class="mute">Valori approssimativi e solo per i macro e il sale.</p>` : ""}
+  <button class="primary wide" data-act="save-entry">Salva</button>
+  ${entry ? `<button class="wide" data-act="del-entry">Elimina</button>` : ""}`);
+}
+function addEntry(meal, name, grams, per100, src) {
+  editDay(current).entries.push({ id: uid(), meal, name, grams, per100, src });
+}
+
+// ---------- IA: foto o descrizione ----------
+let photo = null, proposals = [], busy = false;
+function dialogAI(kind) {
+  photo = null; proposals = [];
+  const vision = kind === "photo";
+  openDialog(`<h2>${vision ? "Foto del piatto" : "Descrivi cosa hai mangiato"}</h2>
+  ${vision ? `<label>Scatta o scegli una foto<input id="file" type="file" accept="image/*"></label><div id="preview"></div><label>Nota (facoltativa)<input id="desc" placeholder="es. cotto con un cucchiaio d'olio"></label>`
+    : `<textarea id="desc" rows="3" placeholder="es. 80 g di pasta al pomodoro e una mela"></textarea>`}
+  <button class="primary wide" data-act="ai-run" data-kind="${kind}">Analizza</button>
+  <p class="mute">Foto e testo vengono inviati al servizio di IA scelto nelle Opzioni.</p>
+  <div id="ai-out"></div>`);
+}
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, 1024 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => reject(new Error("Non riesco ad aprire questa immagine."));
+    img.src = url;
+  });
+}
+async function runAI(btn, work) {
+  if (busy) return;
+  busy = true; btn.disabled = true; const label = btn.textContent; btn.textContent = "Attendo l'IA…";
+  try { await work(); }
+  catch (e) { toast(e.message); const out = $("#ai-out"); if (out) out.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+  finally { busy = false; btn.disabled = false; btn.textContent = label; }
+}
+async function analyzeMeal(kind) {
+  const desc = $("#desc").value.trim();
+  if (kind === "photo" && !photo) throw new Error("Prima scegli una foto.");
+  if (kind === "text" && !desc) throw new Error("Scrivi cosa hai mangiato.");
+  const all = catalog();
+  const data = await aiCall(db.ai, mealPrompt(desc, all.map(f => f.name)), kind === "photo" ? photo : null);
+  proposals = (Array.isArray(data.alimenti) ? data.alimenti : []).slice(0, 20).map(a => {
+    const match = a.catalogo && all.find(f => f.name === a.catalogo);
+    return { name: match ? match.name : String(a.nome || "Alimento").slice(0, 60), grams: Math.min(Math.max(Number(a.grammi) || 100, 1), 3000),
+      per100: match ? match.per100 : toVector(a.per100), src: match ? match.src : "ia" };
+  }).filter(x => x.per100[0] != null);
+  if (!$("#ai-out")) return;
+  $("#ai-out").innerHTML = !proposals.length ? `<p class="warn">Non ho riconosciuto cibo.</p>` :
+    `<p><b>Controlla i grammi:</b> sono una stima.</p>` + proposals.map((x, i) => `<div class="item"><label class="check"><input type="checkbox" id="use${i}" checked>${esc(x.name)}</label><div class="row"><input id="g${i}" type="number" inputmode="decimal" value="${Math.round(x.grams)}"><span class="fix">g</span></div><span class="mute">${Math.round(x.per100[0])} kcal/100 g${x.src === "ia" ? " · valori stimati dall'IA" : " · dal catalogo"}</span></div>`).join("")
+    + mealSelect(mealNow()) + `<button class="primary wide" data-act="ai-save">Aggiungi al diario</button>`;
+}
+
+// ---------- cibi personali ----------
+const EXTRA = NUTRIENTS.filter(n => !["kcal", "prot", "carb", "fat"].includes(n.k));
+function dialogFood(food) {
+  pending = { custom: food };
+  const v = k => food?.per100[NKEYS.indexOf(k)] ?? "";
+  const field = n => `<label>${n.n} (${n.u})<input data-k="${n.k}" type="number" inputmode="decimal" step="any" min="0" value="${v(n.k)}"></label>`;
+  openDialog(`<h2>${food ? "Modifica cibo" : "Nuovo cibo"}</h2>
+  <label>Nome<input id="fname" value="${esc(food?.name)}"></label>
+  <button class="wide" data-act="ai-food">✨ Compila con l'IA</button><div id="ai-out"></div>
+  <p class="mute">Valori per 100 g. Lascia vuoto ciò che non sai.</p>
+  <div class="grid">${NUTRIENTS.filter(n => ["kcal", "prot", "carb", "fat"].includes(n.k)).map(field).join("")}</div>
+  <details><summary>Altri valori</summary><div class="grid">${EXTRA.map(field).join("")}</div></details>
+  <label>Porzione abituale (g)<input id="fportion" type="number" inputmode="decimal" value="${food?.portion || 100}"></label>
+  <button class="primary wide" data-act="save-food">Salva</button>
+  ${food ? `<button class="wide" data-act="del-food">Elimina</button>` : ""}`);
+}
+function viewFoods() {
+  return `<div class="card"><button class="primary wide" data-act="new-food" style="margin:0">+ Nuovo cibo</button>
+  <label>Cerca<input id="fq" type="search" autocomplete="off"></label><ul class="list" id="flist"></ul></div>
+  <p class="mute">Catalogo: valori per 100 g da USDA FoodData Central; i piatti italiani sono ricette tipo. Marche e ricette di casa possono differire.</p>`;
+}
+let shown = [];
+function renderFoodList(q) {
+  shown = search(q);
+  $("#flist").innerHTML = shown.map((f, i) => `<li data-act="food" data-i="${i}"><span>${esc(f.name)} <span class="mute">${esc(f.cat)}</span></span><span class="mute">${f.per100[0] == null ? "?" : Math.round(f.per100[0])} kcal</span></li>`).join("");
+}
+
+// ---------- scheda ----------
+function viewProfile() {
+  const p = db.profile || { activity: 1.375, goals: { sano: true }, show: {} };
+  const opt = (v, t, cur) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${t}</option>`;
+  const inp = (id, label, val, mode = "decimal") => `<label>${label}<input id="${id}" type="number" inputmode="${mode}" step="any" value="${val ?? ""}"></label>`;
+  let html = `<div class="card"><h2>Chi sei</h2><div class="grid">
+  <label>Sesso<select id="sex">${opt("", "Scegli", p.sex || "")}${opt("m", "Uomo", p.sex)}${opt("f", "Donna", p.sex)}</select></label>
+  ${inp("age", "Età (18+)", p.age, "numeric")}${inp("weight", "Peso (kg)", p.weight)}${inp("height", "Altezza (cm)", p.height)}${inp("bf", "Massa grassa % (facoltativa)", p.bf)}
+  <label>Attività<select id="activity">${[[1.2, "Sedentaria"], [1.375, "Leggera (1-3 allenamenti)"], [1.55, "Moderata (3-5)"], [1.725, "Alta (6-7)"], [1.9, "Molto alta"]].map(([v, t]) => opt(v, t, p.activity)).join("")}</select></label></div>
+  <h3>Obiettivi</h3>${[["sano", "Mangiare sano"], ["perdere", "Perdere peso"], ["mantenere", "Mantenere il peso"], ["massa", "Mettere massa"]].map(([k, t]) => `<label class="check"><input type="checkbox" data-goal="${k}" ${p.goals?.[k] ? "checked" : ""}>${t}</label>`).join("")}
+  <h3>Cosa valutare</h3>${Object.entries(GROUPS).map(([k, t]) => `<label class="check"><input type="checkbox" data-show="${k}" ${p.show?.[k] === false ? "" : "checked"}>${t}</label>`).join("")}
+  <button class="primary wide" data-act="save-profile">Salva e calcola</button></div>`;
+  if (!ready()) return html;
+  const t = targetsFor(p, db.overrides), e = energy(p);
+  return html + `<div class="card"><h2>Fabbisogno al giorno</h2>
+  <p class="mute">A riposo ${Math.round(e.bmr)} kcal, con la tua attività ${Math.round(e.tdee)} kcal. ${e.note}</p>
+  <p class="mute">Sono stime per adulti sani (riferimenti EFSA), non valide in gravidanza o allattamento. Con patologie o terapie, chiedi a un medico o dietista. Puoi modificare ogni numero.</p>
+  <label>Note per l'IA (facoltative)<input id="notes" placeholder="es. vegetariano, corro 3 volte a settimana"></label>
+  <button class="wide" data-act="ai-targets">✨ Fai proporre all'IA</button><div id="ai-out"></div>
+  <div class="grid">${NUTRIENTS.map(n => `<label>${n.n} (${n.u})${db.overrides[n.k] != null ? " ✎" : ""}<input data-t="${n.k}" type="number" inputmode="decimal" step="any" value="${t[n.k]}"></label>`).join("")}</div>
+  <button class="primary wide" data-act="save-targets">Salva le modifiche</button>
+  <button class="wide" data-act="reset-targets">Torna ai valori calcolati</button></div>`;
+}
+function readProfile() {
+  const goals = {}, show = {};
+  document.querySelectorAll("[data-goal]").forEach(c => goals[c.dataset.goal] = c.checked);
+  document.querySelectorAll("[data-show]").forEach(c => show[c.dataset.show] = c.checked);
+  return { sex: $("#sex").value, age: num($("#age").value), weight: num($("#weight").value), height: num($("#height").value), bf: num($("#bf").value), activity: num($("#activity").value), goals, show };
+}
+let aiTargets = null;
+async function proposeTargets() {
+  const data = await aiCall(db.ai, targetsPrompt(db.profile, computeTargets(db.profile), $("#notes").value.trim()));
+  aiTargets = sanitizeTargets(data.valori, db.profile);
+  const now = targetsFor(db.profile, db.overrides);
+  const changed = NUTRIENTS.filter(n => aiTargets[n.k] != null && Math.abs(aiTargets[n.k] - now[n.k]) > now[n.k] * 0.02);
+  if (!$("#ai-out")) return;
+  $("#ai-out").innerHTML = `<div class="item"><p>${esc(data.spiegazione)}</p>` + (changed.length
+    ? `<ul>${changed.map(n => `<li>${n.n}: ${now[n.k]} → <b>${aiTargets[n.k]}</b> ${n.u}</li>`).join("")}</ul><button class="primary wide" data-act="ai-accept">Applica</button>`
+    : `<p>Nessuna modifica proposta.</p>`) + `</div>`;
+}
+
+// ---------- opzioni ----------
+function viewSettings() {
+  const a = db.ai, pre = AI_PRESETS[a.provider];
+  return `<div class="card"><h2>Intelligenza artificiale</h2>
+  <label>Servizio<select id="provider">${Object.entries(AI_PRESETS).map(([k, v]) => `<option value="${k}" ${k === a.provider ? "selected" : ""}>${v.name}</option>`).join("")}</select></label>
+  <label>API key<input id="key" type="password" autocomplete="off" value="${esc(a.key)}"></label>
+  <label>Modello<input id="model" value="${esc(a.model)}" placeholder="${esc(pre.model || "nome del modello")}"></label>
+  <label>Indirizzo ${a.provider === "deepseek" ? "(incolla qui quello del ponte)" : "(facoltativo)"}<input id="base" value="${esc(a.base)}" placeholder="${esc(pre.base)}"></label>
+  <p class="mute">${{ gemini: "Chiave gratuita su aistudio.google.com. Nel piano gratuito Google può usare foto e testi inviati per migliorare i suoi prodotti.",
+    deepseek: "A pagamento (ricarica su platform.deepseek.com). Di norma blocca le chiamate dal browser: serve il ponte gratuito descritto nelle istruzioni.",
+    custom: "Qualsiasi servizio compatibile OpenAI che accetti chiamate dal browser, per esempio OpenRouter. Per le foto serve un modello che legga immagini." }[a.provider]}</p>
+  <button class="primary wide" data-act="save-ai">Salva</button><button class="wide" data-act="test-ai">Prova il collegamento</button><div id="ai-out"></div></div>
+  <div class="card"><h2>Backup</h2><p class="mute">I dati stanno solo su questo telefono: se cancelli i dati del browser li perdi. La API key non viene esportata.</p>
+  <button class="wide" data-act="export">Esporta i dati</button>
+  <label>Importa un backup<input id="import" type="file" accept="application/json,.json"></label></div>`;
+}
+function saveAI() {
+  db.ai = { provider: $("#provider").value, key: $("#key").value.trim(), model: $("#model").value.trim(), base: $("#base").value.trim() };
+  if (db.ai.base && !/^https:\/\//i.test(db.ai.base)) { db.ai.base = ""; toast("L'indirizzo deve iniziare con https://"); }
+  save();
+}
+function exportData() {
+  const { ai, aiSaved, ...data } = db;
+  const file = new File([JSON.stringify(data)], `dieta-backup-${today()}.json`, { type: "application/json" });
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+}
+async function importData(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || typeof data.days !== "object" || !Array.isArray(data.custom)) throw 0;
+    const vec = v => Array.isArray(v) && v.length === NKEYS.length && v.every(x => x === null || typeof x === "number");
+    for (const d of Object.values(data.days)) if (!d.entries.every(e => vec(e.per100) && typeof e.grams === "number")) throw 0;
+    if (!data.custom.every(c => typeof c.name === "string" && vec(c.per100))) throw 0;
+    if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
+    db = { ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved };
+    save(); render(); toast("Backup importato.");
+  } catch { toast("Questo file non è un backup valido."); }
+}
+
+// ---------- eventi ----------
+const actions = {
+  close: closeDialog,
+  go: el => { tab = el.dataset.tab; render(); },
+  shift: el => { current = addDays(current, +el.dataset.n); render(); },
+  today: () => { current = today(); render(); },
+  "open-day": el => { current = el.dataset.date; tab = "day"; render(); },
+  done: () => { const d = editDay(current); d.done = !d.done; save(); render(); },
+  add: dialogAdd,
+  pick: el => dialogGrams(results[+el.dataset.i]),
+  portion: el => { $("#grams").value = el.dataset.g; },
+  entry: el => {
+    const e = day(current).entries.find(x => x.id === el.dataset.id);
+    dialogGrams({ name: e.name, per100: e.per100, src: e.src, portion: catalog().find(f => f.name === e.name)?.portion || e.grams }, e);
+  },
+  "save-entry": () => {
+    const g = num($("#grams").value), meal = $("#meal").value, { food, entry } = pending;
+    if (!(g > 0 && g <= 5000)) return toast("Scrivi i grammi.");
+    if (entry) Object.assign(entry, { grams: g, meal });
+    else addEntry(meal, food.name, g, food.per100, food.src);
+    save(); closeDialog(); render();
+  },
+  "del-entry": () => { const d = editDay(current); d.entries = d.entries.filter(e => e.id !== pending.entry.id); save(); closeDialog(); render(); },
+  "ai-photo": () => dialogAI("photo"),
+  "ai-text": () => dialogAI("text"),
+  "ai-run": el => runAI(el, () => analyzeMeal(el.dataset.kind)),
+  "ai-save": () => {
+    const meal = $("#meal").value;
+    let n = 0;
+    proposals.forEach((x, i) => {
+      const g = num($(`#g${i}`).value);
+      if ($(`#use${i}`).checked && g > 0) { addEntry(meal, x.name, Math.min(g, 5000), x.per100, x.src); n++; }
+    });
+    if (!n) return toast("Nessun alimento selezionato.");
+    save(); closeDialog(); render();
+  },
+  "new-food": () => dialogFood(null),
+  food: el => {
+    const f = shown[+el.dataset.i];
+    const own = db.custom.find(c => c.name === f.name);
+    own ? dialogFood(own) : dialogGrams(f);
+  },
+  "ai-food": el => runAI(el, async () => {
+    const name = $("#fname").value.trim();
+    if (!name) throw new Error("Scrivi prima il nome del cibo.");
+    const vec = toVector((await aiCall(db.ai, foodPrompt(name))).per100);
+    NKEYS.forEach((k, i) => { const f = $(`[data-k="${k}"]`); if (f && vec[i] != null) f.value = vec[i]; });
+    pending.fromAI = true;
+    $("#ai-out").innerHTML = `<p class="mute">Valori stimati dall'IA: confrontali con l'etichetta se ce l'hai.</p>`;
+  }),
+  "save-food": () => {
+    const name = $("#fname").value.trim().slice(0, 60);
+    const per100 = NKEYS.map(k => { const v = num($(`[data-k="${k}"]`).value); return v != null && v >= 0 ? v : null; });
+    if (!name || per100[0] == null) return toast("Servono almeno nome e calorie.");
+    const old = pending.custom;
+    if (catalog().some(f => f.name === name && f.name !== old?.name)) return toast("Esiste già un cibo con questo nome.");
+    const food = { name, per100, portion: num($("#fportion").value) || 100, src: pending.fromAI ? "ia" : "u" };
+    if (old) Object.assign(old, food); else db.custom.unshift(food);
+    save(); closeDialog(); render(); toast("Cibo salvato.");
+  },
+  "del-food": () => { db.custom = db.custom.filter(c => c !== pending.custom); save(); closeDialog(); render(); },
+  "save-profile": () => {
+    const p = readProfile();
+    if (!profileComplete(p)) return toast("Compila sesso, età (almeno 18), peso e altezza.");
+    db.profile = p; save(); render(); toast("Scheda salvata.");
+  },
+  "save-targets": () => {
+    const base = computeTargets(db.profile), edited = {};
+    document.querySelectorAll("[data-t]").forEach(i => { const v = num(i.value); if (v > 0 && v !== base[i.dataset.t]) edited[i.dataset.t] = v; });
+    const safe = sanitizeTargets(edited, db.profile);
+    const clipped = Object.keys(edited).some(k => Math.abs(safe[k] - edited[k]) > 1);
+    db.overrides = safe; save(); render();
+    toast(clipped ? "Alcuni valori erano troppo lontani dai riferimenti: li ho limitati." : "Valori salvati.");
+  },
+  "reset-targets": () => { db.overrides = {}; save(); render(); },
+  "ai-targets": el => runAI(el, proposeTargets),
+  "ai-accept": () => { Object.assign(db.overrides, aiTargets); save(); render(); toast("Valori aggiornati."); },
+  "save-ai": () => { saveAI(); toast("Salvato."); },
+  "test-ai": el => runAI(el, async () => {
+    saveAI();
+    await aiCall(db.ai, 'Rispondi SOLO con questo JSON: {"ok":true}');
+    $("#ai-out").innerHTML = `<p class="L4">Collegamento riuscito.</p>`;
+  }),
+  export: exportData,
+};
+
+document.addEventListener("click", ev => {
+  const t = ev.target.closest("#tabs button");
+  if (t) { tab = t.dataset.tab; if (tab === "day") current = today(); render(); window.scrollTo(0, 0); return; }
+  const el = ev.target.closest("[data-act]");
+  if (el && actions[el.dataset.act]) actions[el.dataset.act](el);
+});
+document.addEventListener("input", ev => {
+  if (ev.target.id === "q") renderResults(ev.target.value);
+  if (ev.target.id === "fq") renderFoodList(ev.target.value);
+});
+document.addEventListener("change", async ev => {
+  const el = ev.target;
+  if (el.id === "file" && el.files[0]) {
+    try { photo = await readImage(el.files[0]); $("#preview").innerHTML = `<img class="preview" alt="Foto scelta" src="${photo}">`; }
+    catch (e) { toast(e.message); }
+  }
+  if (el.id === "import" && el.files[0]) importData(el.files[0]);
+  // cambiando servizio si azzerano modello e indirizzo del precedente
+  if (el.id === "provider") {
+    (db.aiSaved ||= {})[db.ai.provider] = db.ai; // ogni servizio tiene la sua chiave
+    db.ai = db.aiSaved[el.value] || { provider: el.value, key: "", model: "", base: "" };
+    save(); render();
+  }
+  // gli obiettivi di peso si escludono a vicenda
+  if (el.dataset.goal && el.dataset.goal !== "sano" && el.checked)
+    document.querySelectorAll("[data-goal]").forEach(c => { if (c !== el && c.dataset.goal !== "sano") c.checked = false; });
+});
+
+navigator.storage?.persist?.();
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+render();

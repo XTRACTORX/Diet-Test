@@ -1,0 +1,37 @@
+# Dieta: come metterla sui telefoni (gratis)
+
+## 1. Pubblicala con GitHub Pages (una volta sola)
+1. Crea un account su github.com e un nuovo repository **pubblico**, per esempio `dieta`.
+2. "Add file" → "Upload files": carica tutti i file di questa cartella, poi "Commit changes".
+3. Settings → Pages → Source: "Deploy from a branch", Branch: `main`, cartella `/ (root)` → Save.
+4. Dopo un paio di minuti l'app è su `https://TUONOME.github.io/dieta/`.
+
+Pubblico è solo il codice. Diario, scheda e API key restano su ciascun telefono.
+
+## 2. Installala
+- **Android (Chrome):** apri l'indirizzo → menu ⋮ → "Installa app" o "Aggiungi a schermata Home".
+- **iPhone (Safari):** apri l'indirizzo → Condividi → "Aggiungi alla schermata Home".
+
+Installala **prima** di inserire i dati e usala sempre dall'icona: su iPhone l'icona e Safari hanno memorie separate.
+
+## 3. Collega l'IA (facoltativo, ognuno con la sua chiave)
+**Gemini (consigliato per non pagare):** vai su aistudio.google.com → "Get API key", copia la chiave,
+nell'app: Opzioni → Google Gemini → incolla → "Prova il collegamento".
+Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati per migliorare i suoi prodotti.
+
+**DeepSeek (a pagamento):** di norma rifiuta le chiamate dirette dal browser. Serve un ponte:
+1. Account gratuito su cloudflare.com → Workers & Pages → crea un Worker.
+2. "Edit code": sostituisci tutto con `ponte-deepseek-worker.js`, metti in `SITO` il tuo indirizzo
+   (`https://TUONOME.github.io`, senza `/dieta/`) → Deploy.
+3. Nell'app: Opzioni → DeepSeek → in "Indirizzo" incolla l'URL del Worker, poi la chiave.
+
+## Da sapere
+- **Backup:** Opzioni → "Esporta i dati", ogni tanto. Cancellando i dati del browser si perde tutto.
+- **Foto:** i grammi stimati possono sbagliare di parecchio. Controllali sempre.
+- **Sale e olio:** vanno registrati, altrimenti sodio, grassi e calorie risultano più bassi del vero.
+- **Voti:** stime per adulti sani su riferimenti EFSA. Non valgono in gravidanza o allattamento
+  e non sostituiscono un medico o un dietista.
+- **Dati dei cibi:** USDA FoodData Central (pubblico dominio), quindi alimenti di tipo americano:
+  per prodotti italiani di marca crea un cibo con i valori dell'etichetta.
+  Bresaola e pane carasau hanno valori approssimativi (solo macro e sodio).
+- **Aggiornamenti:** ricarica i file modificati nello stesso repository; l'app si aggiorna alla riapertura.
