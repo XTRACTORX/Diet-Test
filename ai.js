@@ -29,11 +29,16 @@ async function aiCall(cfg, prompt, imageDataUrl) {
     url = `${base}/chat/completions`;
     headers = { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` };
     body = { model, messages: [{ role: "user", content }] };
+    if (cfg.provider === "deepseek") {
+      const think = cfg.think || "high";
+      body.thinking = { type: think === "off" ? "disabled" : "enabled" };
+      if (think !== "off") body.reasoning_effort = think;
+    }
   }
 
   let res;
   try {
-    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout?.(90000) });
+    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout?.(240000) });
   } catch (err) {
     if (err.name === "TimeoutError") throw new Error("L'IA non ha risposto in tempo. Riprova.");
     throw new Error(cfg.provider === "deepseek" && base === AI_PRESETS.deepseek.base
@@ -49,6 +54,7 @@ async function aiCall(cfg, prompt, imageDataUrl) {
   const text = cfg.provider === "gemini"
     ? (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("")
     : json.choices?.[0]?.message?.content || "";
+  aiCall.reasoned = !!json.choices?.[0]?.message?.reasoning_content;
   return parseJson(text);
 }
 
@@ -91,6 +97,7 @@ function targetsPrompt(p, base, notes) {
   return `Adulto: sesso ${p.sex}, ${p.age} anni, ${p.weight} kg, ${p.height} cm, massa grassa ${p.bf || "non nota"} %, fattore di attività ${p.activity}, obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ") || "nessuno"}.
 ${notes ? `Note dell'utente: "${notes}".` : ""}
 Fabbisogni giornalieri già calcolati con le linee guida EFSA (${UNITS_HINT}): ${JSON.stringify(base)}.
+Le calorie non possono scendere sotto ${Math.round(energy(p).floor)}. Proteine*4 + carboidrati*4 + grassi*9 deve dare le calorie.
 Proponi modifiche solo dove età, attività, obiettivi o note le giustificano. Non sostituirti a un medico.
 Rispondi SOLO con JSON: {"valori":{"chiave":numero},"spiegazione":"massimo 3 frasi in italiano"}`;
 }

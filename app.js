@@ -279,13 +279,14 @@ function viewSettings() {
   <p class="mute">${{ gemini: "Chiave gratuita su aistudio.google.com. Nel piano gratuito Google può usare foto e testi inviati per migliorare i suoi prodotti.",
     deepseek: "A pagamento (ricarica su platform.deepseek.com). Di norma blocca le chiamate dal browser: serve il ponte gratuito descritto nelle istruzioni.",
     custom: "Qualsiasi servizio compatibile OpenAI che accetti chiamate dal browser, per esempio OpenRouter. Per le foto serve un modello che legga immagini." }[a.provider]}</p>
+  ${a.provider === "deepseek" ? `<label>Ragionamento<select id="think">${[["off", "Spento (più veloce ed economico)"], ["low", "Basso"], ["high", "Alto (predefinito)"], ["max", "Massimo (più lento e costoso)"]].map(([v, t]) => `<option value="${v}" ${v === (a.think || "high") ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
   <button class="primary wide" data-act="save-ai">Salva</button><button class="wide" data-act="test-ai">Prova il collegamento</button><div id="ai-out"></div></div>
   <div class="card"><h2>Backup</h2><p class="mute">I dati stanno solo su questo telefono: se cancelli i dati del browser li perdi. La API key non viene esportata.</p>
   <button class="wide" data-act="export">Esporta i dati</button>
   <label>Importa un backup<input id="import" type="file" accept="application/json,.json"></label></div>`;
 }
 function saveAI() {
-  db.ai = { provider: $("#provider").value, key: $("#key").value.trim(), model: $("#model").value.trim(), base: $("#base").value.trim() };
+  db.ai = { provider: $("#provider").value, key: $("#key").value.trim(), model: $("#model").value.trim(), base: $("#base").value.trim(), think: $("#think")?.value };
   if (db.ai.base && !/^https:\/\//i.test(db.ai.base)) { db.ai.base = ""; toast("L'indirizzo deve iniziare con https://"); }
   save();
 }
@@ -376,12 +377,18 @@ const actions = {
     db.profile = p; save(); render(); toast("Scheda salvata.");
   },
   "save-targets": () => {
-    const base = computeTargets(db.profile), edited = {};
-    document.querySelectorAll("[data-t]").forEach(i => { const v = num(i.value); if (v > 0 && v !== base[i.dataset.t]) edited[i.dataset.t] = v; });
-    const safe = sanitizeTargets(edited, db.profile);
-    const clipped = Object.keys(edited).some(k => Math.abs(safe[k] - edited[k]) > 1);
-    db.overrides = safe; save(); render();
-    toast(clipped ? "Alcuni valori erano troppo lontani dai riferimenti: li ho limitati." : "Valori salvati.");
+    // contano solo i campi toccati: gli altri seguono il calcolo (e le nuove calorie)
+    const edited = { ...db.overrides }, touched = [];
+    document.querySelectorAll("[data-t]").forEach(i => {
+      if (i.value === i.defaultValue) return;
+      const k = i.dataset.t, v = num(i.value);
+      if (v > 0) { edited[k] = v; touched.push(k); } else delete edited[k];
+    });
+    db.overrides = sanitizeTargets(edited, db.profile);
+    const clipped = touched.filter(k => Math.abs(db.overrides[k] - edited[k]) > 1)
+      .map(k => `${NUTRIENTS.find(n => n.k === k).n}: ${db.overrides[k]} invece di ${edited[k]}`);
+    save(); render();
+    toast(clipped.length ? `Oltre il limite di sicurezza per la tua scheda. ${clipped.join("; ")}.` : "Valori salvati.");
   },
   "reset-targets": () => { db.overrides = {}; save(); render(); },
   "ai-targets": el => runAI(el, proposeTargets),
@@ -390,7 +397,8 @@ const actions = {
   "test-ai": el => runAI(el, async () => {
     saveAI();
     await aiCall(db.ai, 'Rispondi SOLO con questo JSON: {"ok":true}');
-    $("#ai-out").innerHTML = `<p class="L4">Collegamento riuscito.</p>`;
+    const note = db.ai.provider !== "deepseek" ? "" : aiCall.reasoned ? " Il modello ha ragionato prima di rispondere." : " Risposta senza ragionamento.";
+    $("#ai-out").innerHTML = `<p class="L4">Collegamento riuscito.${note}</p>`;
   }),
   export: exportData,
 };
@@ -418,9 +426,11 @@ document.addEventListener("change", async ev => {
     db.ai = db.aiSaved[el.value] || { provider: el.value, key: "", model: "", base: "" };
     save(); render();
   }
-  // gli obiettivi di peso si escludono a vicenda
-  if (el.dataset.goal && el.dataset.goal !== "sano" && el.checked)
-    document.querySelectorAll("[data-goal]").forEach(c => { if (c !== el && c.dataset.goal !== "sano") c.checked = false; });
+  // "mantenere" esclude dimagrire e massa; dimagrire + massa insieme si può
+  if (el.checked && ["perdere", "massa", "mantenere"].includes(el.dataset.goal)) {
+    const no = el.dataset.goal === "mantenere" ? ["perdere", "massa"] : ["mantenere"];
+    no.forEach(k => $(`[data-goal="${k}"]`).checked = false);
+  }
 });
 
 navigator.storage?.persist?.();

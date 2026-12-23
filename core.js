@@ -45,22 +45,26 @@ function energy(p) {
     : 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === "m" ? 5 : -161);
   const tdee = bmr * (p.activity || 1.375);
   const bmi = p.weight / (p.height / 100) ** 2;
-  const floor = Math.max(bmr, p.sex === "m" ? 1500 : 1200);
+  // con BMI da 30 in su si può stare un po' sotto il metabolismo a riposo
+  const floor = Math.max(bmi >= 30 ? bmr * 0.85 : bmr, p.sex === "m" ? 1500 : 1200);
   let kcal = tdee, note = "";
-  if (p.goals?.perdere) {
-    if (bmi < 18.5) note = "Con il tuo indice di massa corporea non è indicato dimagrire: uso il mantenimento.";
-    else {
-      kcal = Math.max(tdee - Math.min(500, tdee * 0.2), Math.min(floor, tdee));
-    }
+  const cut = p.goals?.perdere && bmi >= 18.5, both = cut && p.goals?.massa;
+  if (p.goals?.perdere && !cut) note = "Con il tuo indice di massa corporea non è indicato dimagrire.";
+  if (cut) {
+    const deficit = both ? Math.min(400, tdee * 0.15) : Math.min(500, tdee * 0.2);
+    kcal = Math.max(tdee - deficit, Math.min(floor, tdee));
+    if (both) note = "Dimagrire e mettere muscolo insieme: deficit più leggero, più proteine e allenamento con i pesi 2-3 volte a settimana.";
   } else if (p.goals?.massa) kcal = tdee + 300;
   return { bmr, tdee, bmi, kcal, floor, note };
 }
 
-function computeTargets(p) {
-  const e = energy(p), m = p.sex === "m", kcal = e.kcal;
+// kcalChosen: calorie scelte a mano, da cui ricalcolare i macro
+function computeTargets(p, kcalChosen) {
+  const e = energy(p), m = p.sex === "m", kcal = kcalChosen > 0 ? kcalChosen : e.kcal;
   // oltre BMI 30 le proteine si calcolano sul peso a BMI 27, per non gonfiarle
   const refW = e.bmi > 30 ? 27 * (p.height / 100) ** 2 : p.weight;
-  const prot = refW * (p.goals?.perdere || p.goals?.massa ? 1.6 : 1.0);
+  const perKg = p.goals?.perdere && p.goals?.massa ? 1.8 : p.goals?.perdere || p.goals?.massa ? 1.6 : 1.0;
+  const prot = refW * perKg;
   const fat = kcal * 0.3 / 9;
   const t = {
     kcal, prot, fat, carb: (kcal - prot * 4 - fat * 9) / 4,
@@ -77,19 +81,21 @@ function computeTargets(p) {
 
 // Valori calcolati + modifiche fatte a mano (o proposte dall'IA e accettate)
 function targetsFor(p, overrides) {
-  return { ...computeTargets(p), ...(overrides || {}) };
+  return { ...computeTargets(p, overrides?.kcal), ...(overrides || {}) };
 }
 
 // Limita i valori proposti dall'esterno (IA o inserimento errato) a un intervallo sensato
 function sanitizeTargets(proposed, p) {
-  const base = computeTargets(p), e = energy(p), out = {};
-  for (const n of NUTRIENTS) {
+  const e = energy(p), out = {};
+  let base = computeTargets(p);
+  for (const n of NUTRIENTS) { // le calorie sono le prime: i macro si confrontano con quelle
     let v = Number(proposed?.[n.k]);
     if (!isFinite(v) || v <= 0) continue;
     v = Math.min(Math.max(v, base[n.k] * 0.6), base[n.k] * 1.6);
     if (n.ul) v = Math.min(v, n.ul);
     if (n.k === "kcal") v = Math.max(v, Math.min(e.floor, e.tdee));
     out[n.k] = +v.toFixed(v < 20 ? 1 : 0);
+    if (n.k === "kcal") base = computeTargets(p, out.kcal);
   }
   return out;
 }
