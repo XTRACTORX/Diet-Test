@@ -88,17 +88,17 @@ button{border-radius:12px}
 /* ===== Frutiger Aero ===== */
 :root[data-theme=aero]{color-scheme:light;--bg:#bfe6fb;--card:#ffffffb8;--ink:#0b3552;--mute:#3f6279;--line:#a9d3ea;--acc:#0877b8;--on:#fff;
 --l4:#137a35;--l3:#587008;--l2:#9a5b00;--l1:#b32d1d;--ring:#2fb344;--ring-hole:#f4fcff;--c-prot:#e8603c;--c-carb:#e9a400;--c-fat:#0e9bb5}
-[data-theme=aero] body{background:
+[data-theme=aero] body{background:#bfe6fb}
+[data-theme=aero] body::before{content:"";position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:-1;pointer-events:none;transform:translateZ(0);background:
  radial-gradient(circle at 66% 4%,#fff 0 3px,#ffffff66 4px 22px,#ffffffcc 24px,transparent 26px),
  radial-gradient(circle at 74% 17%,#ffffffd0 0 2px,#ffffff55 3px 9px,#ffffffbb 10px,transparent 12px),
  radial-gradient(circle at 8% 46%,#ffffffd0 0 3px,#ffffff44 4px 15px,#ffffffaa 16px,transparent 18px),
  radial-gradient(circle at 94% 63%,#ffffff44 0 30px,#ffffffaa 32px,transparent 34px),
  url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20400%20160%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M0%2090%20C90%2030%20190%2045%20270%2080%20C330%20105%20370%2070%20400%2060%20V160%20H0Z%22%20fill%3D%22%239fd85a%22/%3E%3Cpath%20d%3D%22M0%20125%20C80%2090%20150%2095%20230%20118%20C300%20138%20350%20108%20400%20105%20V160%20H0Z%22%20fill%3D%22%235cb83c%22/%3E%3Cpath%20d%3D%22M20%20112%20C80%2096%20130%20100%20180%20112%22%20fill%3D%22none%22%20stroke%3D%22%23d9f7a6%22%20stroke-width%3D%223%22%20opacity%3D%22.8%22/%3E%3C/svg%3E") bottom/100% 210px no-repeat,
- linear-gradient(#3fa9ec 0,#9bdcfa 38%,#e9f9ff 68%,#c9efb0 100%);
- background-attachment:fixed;min-height:100vh}
+ linear-gradient(#3fa9ec 0,#9bdcfa 38%,#e9f9ff 68%,#c9efb0 100%)}
 [data-theme=aero] h1{color:#fff;text-shadow:0 1px 3px #05507f,0 0 14px #ffffff80}
-[data-theme=aero] .card,[data-theme=aero] dialog{border:1px solid #fff;box-shadow:0 8px 24px #05507f33,inset 0 1px 0 #fff;-webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4)}
-[data-theme=aero] .card{background:linear-gradient(#ffffffe0,#ffffffa8 45%,#e4f6ffb8)}
+[data-theme=aero] .card,[data-theme=aero] dialog{border:1px solid #fff;box-shadow:0 3px 8px #05507f29,inset 0 1px 0 #fff}
+[data-theme=aero] .card{background:linear-gradient(#fffffff0,#ffffffd4 45%,#e8f7ffde)}
 [data-theme=aero] dialog{background:linear-gradient(#fffffff5,#e1f4fff2)}
 [data-theme=aero] button{border-radius:999px;border-color:#8cc4e4;background:linear-gradient(#fff 0,#eef9ff 48%,#d3ecfb 50%,#eaf8ff);box-shadow:0 2px 5px #05507f2e,inset 0 1px 0 #fff}
 [data-theme=aero] button.primary{border-color:#2c8a1e;background:linear-gradient(#c6f08e 0,#7fd24a 48%,#4cb528 50%,#79d646);color:#08300a;text-shadow:0 1px 0 #ffffff80}
