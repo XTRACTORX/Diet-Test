@@ -34,11 +34,16 @@ function search(q) {
 }
 
 // ---------- temi ----------
+const VERSION = "1.4";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";
   document.documentElement.dataset.theme = t;
   $('meta[name="theme-color"]').content = THEMES[t][1];
+  // pesciolini e bolle: esistono solo nel tema Aero, e solo se non spenti
+  $("#fx")?.remove();
+  if (t === "aero" && db.animations !== false) document.body.insertAdjacentHTML("beforeend",
+    `<div id="fx" aria-hidden="true"><i class="fish"><b></b></i><i class="fish two"><b></b></i>${[1, 2, 3, 4].map(n => `<i class="soap s${n}"></i>`).join("")}</div>`);
 }
 
 // ---------- interfaccia di base ----------
@@ -294,7 +299,8 @@ function viewSettings() {
   const a = db.ai, pre = AI_PRESETS[a.provider];
   const theme = db.theme || "default";
   return `<div class="card"><h2>Tema</h2><div class="themes">${Object.entries(THEMES).map(([k, [n]]) =>
-    `<button data-act="theme" data-theme-id="${k}" class="${k === theme ? "on" : ""}" aria-pressed="${k === theme}"><i class="sw-${k}"></i>${n}</button>`).join("")}</div></div>
+    `<button data-act="theme" data-theme-id="${k}" class="${k === theme ? "on" : ""}" aria-pressed="${k === theme}"><i class="sw-${k}"></i>${n}</button>`).join("")}</div>
+  ${theme === "aero" ? `<label class="check"><input type="checkbox" id="anim" ${db.animations !== false ? "checked" : ""}>Pesciolini e bolle in movimento</label>` : ""}</div>
   <div class="card"><h2>Intelligenza artificiale</h2>
   <label>Servizio<select id="provider">${Object.entries(AI_PRESETS).map(([k, v]) => `<option value="${k}" ${k === a.provider ? "selected" : ""}>${v.name}</option>`).join("")}</select></label>
   <label>API key<input id="key" type="password" autocomplete="off" value="${esc(a.key)}"></label>
@@ -307,7 +313,8 @@ function viewSettings() {
   <button class="primary wide" data-act="save-ai">Salva</button><button class="wide" data-act="test-ai">Prova il collegamento</button><div id="ai-out"></div></div>
   <div class="card"><h2>Backup</h2><p class="mute">I dati stanno solo su questo telefono: se cancelli i dati del browser li perdi. La API key non viene esportata.</p>
   <button class="wide" data-act="export">Esporta i dati</button>
-  <label>Importa un backup<input id="import" type="file" accept="application/json,.json"></label></div>`;
+  <label>Importa un backup<input id="import" type="file" accept="application/json,.json"></label></div>
+  <p class="version">Versione ${VERSION}</p>`;
 }
 function saveAI() {
   db.ai = { provider: $("#provider").value, key: $("#key").value.trim(), model: $("#model").value.trim(), base: $("#base").value.trim(), think: $("#think")?.value };
@@ -445,6 +452,7 @@ document.addEventListener("change", async ev => {
     catch (e) { toast(e.message); }
   }
   if (el.id === "import" && el.files[0]) importData(el.files[0]);
+  if (el.id === "anim") { db.animations = el.checked; save(); applyTheme(); }
   // cambiando servizio si azzerano modello e indirizzo del precedente
   if (el.id === "provider") {
     (db.aiSaved ||= {})[db.ai.provider] = db.ai; // ogni servizio tiene la sua chiave
