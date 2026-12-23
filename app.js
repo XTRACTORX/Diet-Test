@@ -33,6 +33,14 @@ function search(q) {
     .sort((a, b) => words.length ? norm(b.name).startsWith(words[0]) - norm(a.name).startsWith(words[0]) : 0);
 }
 
+// ---------- temi ----------
+const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
+function applyTheme() {
+  const t = THEMES[db.theme] ? db.theme : "default";
+  document.documentElement.dataset.theme = t;
+  $('meta[name="theme-color"]').content = THEMES[t][1];
+}
+
 // ---------- interfaccia di base ----------
 let tab = "day", current = today(), toastTimer;
 function toast(msg) {
@@ -75,10 +83,23 @@ function dayResult(date) {
 }
 const verdictHtml = v => v ? `<div class="verdict L${v.level}">${LEVELS[v.level]}</div>${v.warning ? `<p class="warn">${v.warning}</p>` : ""}` : "";
 
+// anello delle calorie e barre dei macro
+function heroCard(date) {
+  const show = db.profile.show || {};
+  if (show.kcal === false && show.macro === false) return "";
+  const { sum } = totals(day(date).entries), t = targetsFor(db.profile, db.overrides);
+  const pct = k => Math.min(100, Math.round(sum[k] / t[k] * 100));
+  const ring = show.kcal === false ? "" : `<div class="ring" style="--p:${pct("kcal")}"><div><b>${Math.round(sum.kcal)}</b><span>di ${Math.round(t.kcal)} kcal</span></div></div>`;
+  const macros = show.macro === false ? "" : `<ul class="macros">${[["prot", "Proteine"], ["carb", "Carboidrati"], ["fat", "Grassi"]].map(([k, n]) =>
+    `<li><div><span>${n}</span><span class="mute">${Math.round(sum[k])}/${Math.round(t[k])} g</span></div><div class="bar"><i style="width:${pct(k)}%;--c:var(--c-${k})"></i></div></li>`).join("")}</ul>`;
+  return `<section class="card hero">${ring}${macros}</section>`;
+}
+
 function viewDay() {
   const d = day(current);
   let html = `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
-  <button class="primary wide" data-act="add" style="margin:0 0 12px">+ Aggiungi cibo</button>`;
+ ${ready() ? heroCard(current) : ""}
+  <button class="primary wide" data-act="add" style="margin:0 0 14px">+ Aggiungi cibo</button>`;
   if (d.entries.length) {
     html += `<div class="card">`;
     for (const meal of MEALS) {
@@ -91,10 +112,10 @@ function viewDay() {
   if (!ready()) return html + needProfile();
   const r = dayResult(current);
   html += `<div class="card"><h2>Com'è andata</h2>${verdictHtml(r.verdict)}`;
-  if (!d.entries.length) html += `<p class="mute">Aggiungi quello che mangi per vedere i voti.</p>`;
+  if (!d.entries.length) html += `<div class="mascot" aria-hidden="true"></div><p class="mute">Aggiungi quello che mangi per vedere i voti.</p>`;
   else if (r.open) html += `<p class="mute">Giornata in corso: segnalo solo ciò che è già troppo.</p><button class="wide" data-act="done">Ho finito di mangiare per oggi</button>`;
   else if (current === today()) html += `<button class="wide small" data-act="done">Riapri la giornata</button>`;
-  return html + nutrientList(r.rows) + `</div>`;
+  return html + (d.entries.length ? nutrientList(r.rows) : "") + `</div>`;
 }
 
 function viewWeek() {
@@ -271,7 +292,10 @@ async function proposeTargets() {
 // ---------- opzioni ----------
 function viewSettings() {
   const a = db.ai, pre = AI_PRESETS[a.provider];
-  return `<div class="card"><h2>Intelligenza artificiale</h2>
+  const theme = db.theme || "default";
+  return `<div class="card"><h2>Tema</h2><div class="themes">${Object.entries(THEMES).map(([k, [n]]) =>
+    `<button data-act="theme" data-theme-id="${k}" class="${k === theme ? "on" : ""}" aria-pressed="${k === theme}"><i class="sw-${k}"></i>${n}</button>`).join("")}</div></div>
+  <div class="card"><h2>Intelligenza artificiale</h2>
   <label>Servizio<select id="provider">${Object.entries(AI_PRESETS).map(([k, v]) => `<option value="${k}" ${k === a.provider ? "selected" : ""}>${v.name}</option>`).join("")}</select></label>
   <label>API key<input id="key" type="password" autocomplete="off" value="${esc(a.key)}"></label>
   <label>Modello<input id="model" value="${esc(a.model)}" placeholder="${esc(pre.model || "nome del modello")}"></label>
@@ -306,7 +330,7 @@ async function importData(file) {
     if (!data.custom.every(c => typeof c.name === "string" && vec(c.per100))) throw 0;
     if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
     db = { ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved };
-    save(); render(); toast("Backup importato.");
+    save(); applyTheme(); render(); toast("Backup importato.");
   } catch { toast("Questo file non è un backup valido."); }
 }
 
@@ -401,6 +425,7 @@ const actions = {
     $("#ai-out").innerHTML = `<p class="L4">Collegamento riuscito.${note}</p>`;
   }),
   export: exportData,
+  theme: el => { db.theme = el.dataset.themeId; save(); applyTheme(); render(); },
 };
 
 document.addEventListener("click", ev => {
@@ -433,6 +458,7 @@ document.addEventListener("change", async ev => {
   }
 });
 
+applyTheme();
 navigator.storage?.persist?.();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
