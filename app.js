@@ -10,7 +10,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const MEALS = ["Colazione", "Pranzo", "Cena", "Spuntino"];
 
 // ---------- dati ----------
-const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], ai: { provider: "gemini", key: "", model: "", base: "" } };
+const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], ai: { provider: "gemini", key: "", model: "", base: "" } };
 let db = load();
 function load() {
   try { return { ...structuredClone(DEFAULT), ...JSON.parse(localStorage.getItem("dieta") || "{}") }; }
@@ -23,7 +23,7 @@ function save() {
 const day = date => db.days[date] || { entries: [], done: false };
 function editDay(date) { return db.days[date] ||= { entries: [], done: false }; }
 const catalog = () => [
-  ...db.custom.map(c => ({ name: c.name, cat: "I miei cibi", portion: c.portion || 100, alias: "", per100: c.per100, src: c.src })),
+  ...db.custom.map(c => ({ name: c.name, cat: "I miei cibi", portion: c.portion || 100, alias: "", per100: c.per100, src: c.src, code: c.code })),
   ...FOODS.map(f => ({ name: f[0], cat: f[1], portion: f[2], alias: f[3], per100: f[4], src: f[5] })),
 ];
 const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -34,7 +34,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "1.4";
+const VERSION = "1.5";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";
@@ -53,13 +53,14 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 4000);
 }
 function openDialog(html) {
+  window.stopScan?.();
   $("#dlg-body").innerHTML = `<div class="row"><span></span><button class="small fix" data-act="close">Chiudi</button></div>${html}`;
   if (!$("#dlg").open) $("#dlg").showModal();
 }
 const closeDialog = () => $("#dlg").close();
 function render() {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
-  const titles = { day: current === today() ? "Oggi" : nice(current), week: "Settimana", foods: "Cibi", profile: "La mia scheda", settings: "Opzioni" };
+  const titles = { day: current === today() ? "Oggi" : nice(current), week: "Andamento", foods: "Cibi", profile: "La mia scheda", settings: "Opzioni" };
   $("#title").textContent = titles[tab];
   $("#view").innerHTML = { day: viewDay, week: viewWeek, foods: viewFoods, profile: viewProfile, settings: viewSettings }[tab]();
   if (tab === "foods") renderFoodList("");
@@ -104,13 +105,14 @@ function viewDay() {
   const d = day(current);
   let html = `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
  ${ready() ? heroCard(current) : ""}
-  <button class="primary wide" data-act="add" style="margin:0 0 14px">+ Aggiungi cibo</button>`;
+  <button class="primary wide" data-act="add" style="margin:0">+ Aggiungi cibo</button>
+  <div class="row quick"><button data-act="copy">Copia un giorno</button>${ready() ? `<button data-act="missing">Cosa mi manca</button>` : ""}</div>`;
   if (d.entries.length) {
     html += `<div class="card">`;
     for (const meal of MEALS) {
       const list = d.entries.filter(e => e.meal === meal);
       if (!list.length) continue;
-      html += `<h3>${meal}</h3><ul class="list">` + list.map(e => `<li data-act="entry" data-id="${esc(e.id)}"><span>${esc(e.name)} <span class="mute">${fmt(e.grams)} g${e.src === "ia" ? " · stima IA" : ""}</span></span><span class="mute">${e.per100[0] == null ? "?" : Math.round(e.per100[0] * e.grams / 100)} kcal</span></li>`).join("") + `</ul>`;
+      html += `<h3 class="meal-head">${meal}<button class="small" data-act="save-meal" data-meal="${meal}">Salva pasto</button></h3><ul class="list">` + list.map(e => `<li data-act="entry" data-id="${esc(e.id)}"><span>${esc(e.name)} <span class="mute">${fmt(e.grams)} g${e.src === "ia" ? " · stima IA" : ""}</span></span><span class="mute">${e.per100[0] == null ? "?" : Math.round(e.per100[0] * e.grams / 100)} kcal</span></li>`).join("") + `</ul>`;
     }
     html += `</div>`;
   }
@@ -124,6 +126,9 @@ function viewDay() {
 }
 
 function viewWeek() {
+  return weightCard() + weekVotes();
+}
+function weekVotes() {
   if (!ready()) return needProfile();
   const dates = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
   const used = dates.filter(x => day(x).entries.length && (x < today() || day(x).done));
@@ -137,7 +142,7 @@ function viewWeek() {
   for (const k in all.sum) all.sum[k] /= used.length;
   const rows = evaluate(all, targetsFor(db.profile, db.overrides), db.profile.show, false);
   const v = overall(rows, all.sum.kcal, energy(db.profile).bmr);
-  return html + `<div class="card"><h2>Media giornaliera</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${nutrientList(rows)}</div>`;
+  return html + `<div class="card"><h2>Media degli ultimi 7 giorni</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${nutrientList(rows)}</div>`;
 }
 
 // ---------- aggiunta cibi ----------
@@ -147,8 +152,9 @@ const mealSelect = sel => `<label>Pasto<select id="meal">${MEALS.map(m => `<opti
 
 function dialogAdd() {
   openDialog(`<h2>Aggiungi cibo</h2>
-  <div class="row"><button data-act="ai-photo">📷 Foto</button><button data-act="ai-text">✍️ Descrivi</button></div>
-  <label>Cerca nel catalogo<input id="q" type="search" placeholder="es. pasta, mela, pizza" autocomplete="off"></label>
+  <div class="row three"><button data-act="ai-photo">📷 Foto</button><button data-act="ai-text">✍️ Descrivi</button><button data-act="barcode">🏷️ Codice</button></div>
+  <div class="row seg"><button class="on" data-act="add-list" data-list="search">Cerca</button><button data-act="add-list" data-list="recent">Recenti</button><button data-act="add-list" data-list="meals">I miei pasti</button></div>
+  <label id="search-box">Cerca nel catalogo<input id="q" type="search" placeholder="es. pasta, mela, pizza" autocomplete="off"></label>
   <ul class="list" id="results"></ul>
   <button class="wide" data-act="new-food">Non c'è: crea un cibo</button>`);
   renderResults("");
@@ -159,9 +165,9 @@ function renderResults(q) {
   $("#results").innerHTML = results.map((f, i) => `<li data-act="pick" data-i="${i}"><span>${esc(f.name)}</span><span class="mute">${f.per100[0] == null ? "?" : Math.round(f.per100[0])} kcal/100 g</span></li>`).join("")
     || `<li>Nessun risultato</li>`;
 }
-function dialogGrams(food, entry) {
+function dialogGrams(food, entry, grams) {
   pending = { food, entry };
-  const g = entry ? entry.grams : food.portion;
+  const g = entry ? entry.grams : grams || food.portion;
   openDialog(`<h2>${esc(food.name)}</h2>
   <label>Grammi (o millilitri)<input id="grams" type="number" inputmode="decimal" min="1" value="${g}"></label>
   <p class="mute">Non sai il peso? Scegli una porzione:</p>
@@ -228,22 +234,26 @@ async function analyzeMeal(kind) {
 
 // ---------- cibi personali ----------
 const EXTRA = NUTRIENTS.filter(n => !["kcal", "prot", "carb", "fat"].includes(n.k));
-function dialogFood(food) {
-  pending = { custom: food };
+function dialogFood(existing, prefill) {
+  const food = existing || prefill;
+  pending = { custom: existing, code: food?.code, src: prefill?.src, fromAI: false };
   const v = k => food?.per100[NKEYS.indexOf(k)] ?? "";
   const field = n => `<label>${n.n} (${n.u})<input data-k="${n.k}" type="number" inputmode="decimal" step="any" min="0" value="${v(n.k)}"></label>`;
-  openDialog(`<h2>${food ? "Modifica cibo" : "Nuovo cibo"}</h2>
+  openDialog(`<h2>${existing ? "Modifica cibo" : "Nuovo cibo"}</h2>
   <label>Nome<input id="fname" value="${esc(food?.name)}"></label>
-  <button class="wide" data-act="ai-food">✨ Compila con l'IA</button><div id="ai-out"></div>
+  <button class="wide" data-act="ai-food">✨ Stima dal nome con l'IA</button>
+  <label>📷 Oppure fotografa l'etichetta e la legge l'IA<input id="label-file" type="file" accept="image/*"></label><div id="ai-out"></div>
   <p class="mute">Valori per 100 g. Lascia vuoto ciò che non sai.</p>
   <div class="grid">${NUTRIENTS.filter(n => ["kcal", "prot", "carb", "fat"].includes(n.k)).map(field).join("")}</div>
   <details><summary>Altri valori</summary><div class="grid">${EXTRA.map(field).join("")}</div></details>
   <label>Porzione abituale (g)<input id="fportion" type="number" inputmode="decimal" value="${food?.portion || 100}"></label>
   <button class="primary wide" data-act="save-food">Salva</button>
-  ${food ? `<button class="wide" data-act="del-food">Elimina</button>` : ""}`);
+  ${existing ? `<button class="wide" data-act="del-food">Elimina</button>` : ""}`);
 }
 function viewFoods() {
-  return `<div class="card"><button class="primary wide" data-act="new-food" style="margin:0">+ Nuovo cibo</button>
+  return `<div class="card"><h2>I miei pasti</h2><ul class="list">${db.meals.map((m, i) => `<li data-act="use-meal" data-i="${i}"><span>${esc(m.name)}</span><span class="mute">${sumKcal(m.items)} kcal</span></li>`).join("")}</ul>
+  <button class="wide" data-act="new-meal">+ Nuovo pasto</button></div>
+  <div class="card"><button class="primary wide" data-act="new-food" style="margin:0">+ Nuovo cibo</button>
   <label>Cerca<input id="fq" type="search" autocomplete="off"></label><ul class="list" id="flist"></ul></div>
   <p class="mute">Catalogo: valori per 100 g da USDA FoodData Central; i piatti italiani sono ricette tipo. Marche e ricette di casa possono differire.</p>`;
 }
@@ -335,6 +345,9 @@ async function importData(file) {
     const vec = v => Array.isArray(v) && v.length === NKEYS.length && v.every(x => x === null || typeof x === "number");
     for (const d of Object.values(data.days)) if (!d.entries.every(e => vec(e.per100) && typeof e.grams === "number")) throw 0;
     if (!data.custom.every(c => typeof c.name === "string" && vec(c.per100))) throw 0;
+    if (!(data.meals || []).every(m => typeof m.name === "string" && m.items.every(x => typeof x.name === "string" && typeof x.grams === "number" && vec(x.per100)))) throw 0;
+    if (!(data.weights || []).every(w => /^\d{4}-\d\d-\d\d$/.test(w.date) && typeof w.kg === "number" && (w.waist === undefined || typeof w.waist === "number"))) throw 0;
+    if (!(data.hidden || []).every(h => typeof h === "string")) throw 0;
     if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
     db = { ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved };
     save(); applyTheme(); render(); toast("Backup importato.");
@@ -397,7 +410,7 @@ const actions = {
     if (!name || per100[0] == null) return toast("Servono almeno nome e calorie.");
     const old = pending.custom;
     if (catalog().some(f => f.name === name && f.name !== old?.name)) return toast("Esiste già un cibo con questo nome.");
-    const food = { name, per100, portion: num($("#fportion").value) || 100, src: pending.fromAI ? "ia" : "u" };
+    const food = { name, per100, portion: num($("#fportion").value) || 100, src: pending.fromAI ? "ia" : old?.src || pending.src || "u", ...(pending.code ? { code: pending.code } : {}) };
     if (old) Object.assign(old, food); else db.custom.unshift(food);
     save(); closeDialog(); render(); toast("Cibo salvato.");
   },
@@ -469,4 +482,4 @@ document.addEventListener("change", async ev => {
 applyTheme();
 navigator.storage?.persist?.();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
-render();
+document.addEventListener("DOMContentLoaded", render);

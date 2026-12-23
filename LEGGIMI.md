@@ -25,6 +25,13 @@ Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati
    (`https://TUONOME.github.io`, senza `/dieta/`) → Deploy.
 3. Nell'app: Opzioni → DeepSeek → in "Indirizzo" incolla l'URL del Worker, poi la chiave.
 
+## Funzioni veloci
+- **Pasti:** "Recenti" e "I miei pasti" quando aggiungi un cibo; "Salva pasto" nel diario; "Copia un giorno".
+- **Peso:** scheda "Andamento". La tendenza compare con almeno 4 pesate su 2 settimane.
+- **Codice a barre:** "Codice" → fotocamera, foto o numero. Serve internet, tranne per i prodotti già salvati.
+  Se il prodotto manca, inserisci i valori a mano o fotografa l'etichetta (con l'IA).
+- **Cosa mi manca:** nel diario. I suggerimenti funzionano anche senza IA.
+
 ## Da sapere
 - **Backup:** Opzioni → "Esporta i dati", ogni tanto. Cancellando i dati del browser si perde tutto.
 - **Foto:** i grammi stimati possono sbagliare di parecchio. Controllali sempre.
@@ -34,4 +41,6 @@ Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati
 - **Dati dei cibi:** USDA FoodData Central (pubblico dominio), quindi alimenti di tipo americano:
   per prodotti italiani di marca crea un cibo con i valori dell'etichetta.
   Bresaola e pane carasau hanno valori approssimativi (solo macro e sodio).
+- **Prodotti confezionati:** dati di Open Food Facts (openfoodfacts.org, licenza ODbL), inseriti da volontari.
+- **Lettore di codici:** ZXing (licenza Apache 2.0).
 - **Aggiornamenti:** ricarica i file modificati nello stesso repository; l'app si aggiorna alla riapertura.
