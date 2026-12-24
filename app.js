@@ -27,14 +27,59 @@ const catalog = () => [
   ...FOODS.map(f => ({ name: f[0], cat: f[1], portion: f[2], alias: f[3], per100: f[4], src: f[5] })),
 ];
 const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+// parole senza accenti e punteggiatura; articoli e preposizioni contano solo se non c'è altro
+const STOP = /^(di|da|del|della|al|alla|allo|ai|con|e|il|la|lo|le|gli|i|un|una|in)$/;
+const tokens = s => norm(s).replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+const keywords = s => { const all = tokens(s), key = all.filter(w => !STOP.test(w)); return key.length ? key : all; };
+// lettere sbagliate, mancanti, in più o scambiate fra due parole
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+function wordScore(w, words, joined) {
+  let best = w.length >= 4 && joined.includes(w) ? 0.88 : 0;
+  for (const t of words) {
+    if (t === w) return 1;
+    if (w.length >= 3 && t.startsWith(w)) best = Math.max(best, 0.9);
+    else if (w.length >= 4 && t.length >= 3) {
+      const n = Math.min(distance(w, t), distance(w, t.slice(0, w.length)) + (t.length > w.length + 2 ? 0 : 1));
+      if (n <= (w.length >= 7 ? 2 : 1)) best = Math.max(best, 0.85 - n * 0.1);
+    }
+  }
+  return best;
+}
+// quanto il testo somiglia a ciò che si è scritto, da 0 a 1, anche con spazi sbagliati o parole in disordine
+function matchScore(query, text) {
+  const q = keywords(query), words = tokens(text), joined = words.join("");
+  if (!q.length) return 0;
+  if (q.join("").length >= 5 && joined.includes(q.join(""))) return 1;
+  const score = q.map(w => {
+    const inside = words.filter(t => t.length >= 4 && w.includes(t)).join("").length; // spazio mancante
+    return Math.max(wordScore(w, words, joined), Math.min(inside / w.length, 1) * 0.9);
+  });
+  for (let i = 0; i < q.length - 1; i++) { // spazio di troppo
+    const pair = wordScore(q[i] + q[i + 1], words, joined);
+    score[i] = Math.max(score[i], pair); score[i + 1] = Math.max(score[i + 1], pair);
+  }
+  return q.reduce((a, w, i) => a + score[i] * w.length, 0) / q.join("").length;
+}
 function search(q) {
-  const words = norm(q).split(/\s+/).filter(Boolean);
-  return catalog().filter(f => { const h = norm(f.name + " " + f.alias); return words.every(w => h.includes(w)); })
+  const words = norm(q).split(/\s+/).filter(Boolean), all = catalog();
+  const exact = all.filter(f => { const h = norm(f.name + " " + f.alias); return words.every(w => h.includes(w)); })
     .sort((a, b) => words.length ? norm(b.name).startsWith(words[0]) - norm(a.name).startsWith(words[0]) : 0);
+  if (!words.length || exact.length >= 5) return exact;
+  const close = all.filter(f => !exact.includes(f)).map(f => [f, matchScore(q, f.name + " " + f.alias)])
+    .filter(x => x[1] >= 0.72).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  return [...exact, ...close.map(x => x[0])];
 }
 
 // ---------- temi ----------
-const VERSION = "1.6";
+const VERSION = "1.7";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";

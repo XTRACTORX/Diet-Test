@@ -169,3 +169,9 @@ video[hidden]{display:none}
 details summary{cursor:pointer;margin-top:10px}
 ul.list li button{flex:0 0 auto;align-self:center}
 label.check span{min-width:0}
+
+/* foto dei prodotti */
+.list li .thumb { width: 58px; height: 58px; flex: none; border-radius: 10px; background: #fff; object-fit: contain; }
+.list li span.thumb.none { display: grid; place-items: center; font-size: .65rem; line-height: 1.1; text-align: center; color: #777; border: 1px solid #ddd; }
+.list li .grow { flex: 1; min-width: 0; margin-left: .7rem; overflow-wrap: anywhere; }
+.pimg { display: block; width: 100%; height: 190px; object-fit: contain; background: #fff; border-radius: 10px; margin-bottom: .6rem; }

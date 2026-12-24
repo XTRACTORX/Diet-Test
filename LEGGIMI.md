@@ -28,7 +28,8 @@ Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati
 ## Funzioni veloci
 - **Pasti:** "Recenti" e "I miei pasti" quando aggiungi un cibo; "Salva pasto" nel diario; "Copia un giorno".
 - **Peso:** scheda "Andamento". La tendenza compare con almeno 4 pesate su 2 settimane.
-- **Prodotti confezionati:** "Prodotti" → cerca per nome e marca, oppure codice a barre (fotocamera, foto o numero). Serve internet, tranne per i prodotti già salvati.
+- **Prodotti confezionati:** "Prodotti" → cerca per nome e marca, oppure codice a barre (fotocamera, foto o numero). La ricerca tollera errori di battitura e spazi sbagliati;
+  le foto ci sono solo se qualcuno le ha caricate su Open Food Facts. Serve internet, tranne per i prodotti già salvati.
   Se il prodotto manca, inserisci i valori a mano o fotografa l'etichetta (con l'IA).
 - **Cosa mi manca:** nel diario. I suggerimenti funzionano anche senza IA.
 

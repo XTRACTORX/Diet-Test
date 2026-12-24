@@ -240,7 +240,7 @@ function dialogBarcode(q = "") {
 // ----- ricerca per nome -----
 let outSel = "#bc-out", hits = [], picked = false, searchId = 0;
 const searchCache = new Map();
-const PS_FIELDS = "code,product_name,product_name_it,brands,quantity";
+const PS_FIELDS = "code,product_name,product_name_it,brands,quantity,image_front_small_url,image_small_url";
 // il ponte per la ricerca: quello indicato nelle Opzioni, o quello già usato per DeepSeek
 function bridgeUrl() {
   const fromAI = [db.ai, db.aiSaved?.deepseek].find(a => a?.provider === "deepseek" && a.base && a.base.replace(/\/+$/, "") !== AI_PRESETS.deepseek.base);
@@ -251,33 +251,76 @@ async function getJson(url) {
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
+// accetto solo immagini che arrivano da Open Food Facts
+const offImage = url => /^https:\/\/images\.openfoodfacts\.(org|net)\//.test(url || "") ? url : "";
 function normalizeHit(h) {
   let brand = String([].concat(h.brands || [])[0] || "").split(",")[0].replace(/^[a-z]{2}:/, "").trim();
   if (brand === brand.toLowerCase()) brand = brand.replace(/-/g, " ").replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
-  return { code: String(h.code || "").replace(/\D/g, ""), name: String(h.product_name_it || h.product_name || "").trim(), brand, qty: String(h.quantity || "") };
+  return { code: String(h.code || "").replace(/\D/g, ""), name: String(h.product_name_it || h.product_name || "").trim(), brand, qty: String(h.quantity || ""), img: offImage(h.image_front_small_url || h.image_small_url) };
+}
+// ricerca "larga": parole in alternativa, con errori di battitura, unite o spezzate
+function broadQuery(words, fuzzy) {
+  const terms = new Map();
+  const add = (w, f) => { if (w.length >= 3 && !terms.has(w)) terms.set(w, f && fuzzy && w.length >= 4 ? `${w}~${w.length >= 6 ? 2 : 1}` : w); };
+  words.forEach(w => add(w, true));
+  for (let i = 0; i < words.length - 1; i++) add(words[i] + words[i + 1], true);
+  for (const w of words) if (w.length >= 9) for (let i = 4; i <= w.length - 4; i++) { add(w.slice(0, i), false); add(w.slice(i), false); }
+  return `(${[...terms.values()].slice(0, 14).join(" OR ")})`;
 }
 // Open Food Facts non ha un indirizzo di ricerca sempre aperto ai browser: provo in ordine ponte, servizio nuovo, servizio vecchio
 async function searchOnline(q) {
   const bridge = bridgeUrl();
-  const words = q.toLowerCase().replace(/[^\p{L}\p{N}%' ]/gu, " ").replace(/\s+/g, " ").trim();
-  const italy = `${words} countries_tags:"en:italy"`;
-  const sal = base => async onlyItaly => (await getJson(`${base}?${new URLSearchParams({ q: onlyItaly ? italy : words, langs: "it", page_size: 20, fields: PS_FIELDS })}`)).hits;
-  const old = async onlyItaly => (await getJson("https://world.openfoodfacts.org/cgi/search.pl?" + new URLSearchParams({ search_terms: words, search_simple: 1, action: "process", json: 1, page_size: 20, fields: PS_FIELDS,
-    ...(onlyItaly ? { tagtype_0: "countries", tag_contains_0: "contains", tag_0: "italy" } : {}) }))).products;
-  for (const source of [bridge && sal(bridge + "/cerca"), sal("https://search.openfoodfacts.org/search"), old].filter(Boolean)) {
-    try {
-      let list = await source(true);
+  const clean = q.toLowerCase().replace(/[^\p{L}\p{N}%' ]/gu, " ").replace(/\s+/g, " ").trim();
+  const words = clean.split(" ").filter(w => !STOP.test(w));
+  if (!words.length) words.push(clean);
+  const sal = base => async (text, italy) => (await getJson(`${base}?${new URLSearchParams({ q: italy ? `${text} countries_tags:"en:italy"` : text, langs: "it", page_size: 30, fields: PS_FIELDS })}`)).hits;
+  const old = async (text, italy) => (await getJson("https://world.openfoodfacts.org/cgi/search.pl?" + new URLSearchParams({ search_terms: text, search_simple: 1, action: "process", json: 1, page_size: 30, fields: PS_FIELDS,
+    ...(italy ? { tagtype_0: "countries", tag_contains_0: "contains", tag_0: "italy" } : {}) }))).products;
+  const sources = [bridge && { run: sal(bridge + "/cerca"), lucene: true }, { run: sal("https://search.openfoodfacts.org/search"), lucene: true }, { run: old }].filter(Boolean);
+
+  for (const { run, lucene } of sources) {
+    const found = new Map(); // codice → prodotto
+    const ask = async (text, italy, exact) => {
+      const list = await run(text, italy);
       if (!Array.isArray(list)) throw new Error("risposta inattesa");
-      if (!list.length) list = await source(false);
-      return list.map(normalizeHit).filter(h => h.code.length >= 8 && h.name);
-    } catch { /* si prova la fonte successiva */ }
+      for (const h of list.map(normalizeHit)) {
+        if (h.code.length < 8 || !h.name || found.has(h.code)) continue;
+        h.score = matchScore(q, `${h.name} ${h.brand}`); h.exact = exact;
+        found.set(h.code, h);
+      }
+    };
+    const good = () => [...found.values()].filter(h => h.score >= 0.75).length;
+    const more = async italy => {
+      if (lucene) {
+        // se il servizio non capisce la ricerca approssimata, riprovo senza
+        try { await ask(broadQuery(words, true), italy); } catch { await ask(broadQuery(words, false), italy).catch(() => {}); }
+      } else if (words.length > 1) {
+        for (const w of [...words].sort((a, b) => b.length - a.length).slice(0, 2)) await ask(w, italy).catch(() => {});
+      }
+    };
+    try { await ask(clean, true, true); } catch { continue; }
+    if (good() < 5) await more(true);
+    if (!good()) { await ask(clean, false, true).catch(() => {}); if (!good()) await more(false); }
+    const list = [...found.values()].filter(h => h.exact || h.score >= 0.55)
+      .sort((a, b) => Math.round(b.score * 10) - Math.round(a.score * 10) || !!b.img - !!a.img).slice(0, 25);
+    await addImages(list);
+    return list;
   }
   return null;
+}
+// se la ricerca non ha restituito foto, le chiedo tutte insieme con i codici
+async function addImages(list) {
+  if (!list.length || list.some(h => h.img)) return;
+  try {
+    const data = await getJson("https://world.openfoodfacts.org/api/v2/search?" + new URLSearchParams({ code: list.map(h => h.code).join(","), fields: "code,image_front_small_url", page_size: list.length }));
+    const images = new Map((data.products || []).map(p => [String(p.code), offImage(p.image_front_small_url)]));
+    list.forEach(h => h.img = images.get(h.code) || "");
+  } catch { /* senza foto si vede comunque l'elenco */ }
 }
 function showHits() {
   picked = false;
   const out = $("#ps-out"); if (!out) return;
-  out.innerHTML = hits.length ? `<ul class="list">${hits.map((h, i) => `<li data-act="prod-pick" data-i="${i}"><span>${esc(h.name)}${h.brand || h.qty ? `<br><span class="mute">${esc([h.brand, h.qty].filter(Boolean).join(", "))}</span>` : ""}</span><span class="mute">›</span></li>`).join("")}</ul>`
+  out.innerHTML = hits.length ? `<ul class="list">${hits.map((h, i) => `<li data-act="prod-pick" data-i="${i}">${h.img ? `<img class="thumb" src="${esc(h.img)}" alt="" loading="lazy">` : `<span class="thumb none">senza foto</span>`}<span class="grow">${esc(h.name)}${h.brand || h.qty ? `<br><span class="mute">${esc([h.brand, h.qty].filter(Boolean).join(", "))}</span>` : ""}</span><span class="mute">›</span></li>`).join("")}</ul>`
     : `<p class="mute">Nessun prodotto trovato. Prova con meno parole, per esempio solo nome o marca.</p><button class="wide" data-act="ps-manual">Crea il cibo a mano o dall'etichetta</button>`;
 }
 async function searchProducts() {
@@ -389,16 +432,17 @@ async function lookup(code) {
   const mine = db.custom.find(c => c.code === code);
   if (mine) return dialogGrams(catalog().find(f => f.name === mine.name));
   bcMsg(`<p class="mute">Cerco ${code}…</p>`);
-  const fields = "product_name,product_name_it,brands,nutriments,serving_quantity";
+  const fields = "product_name,product_name_it,brands,nutriments,serving_quantity,image_front_url";
   try {
     const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}?fields=${fields}`);
     if (res.status === 429 || res.status === 503) throw new Error("Troppe richieste a Open Food Facts: aspetta un minuto.");
     const data = await res.json().catch(() => ({}));
     if (!data.product) return notFound(code, "Questo prodotto non è in Open Food Facts.");
     found = fromOff(code, data.product);
+    const picture = offImage(data.product.image_front_url);
     if (found.per100[0] == null) return notFound(code, "Il prodotto c'è, ma senza valori nutrizionali.");
     const v = k => found.per100[IDX[k]] == null ? "?" : fmt(found.per100[IDX[k]]);
-    bcMsg(`<div class="item"><b>${esc(found.name)}</b><p>Per 100 g: ${v("kcal")} kcal, proteine ${v("prot")} g, carboidrati ${v("carb")} g, grassi ${v("fat")} g</p>
+    bcMsg(`<div class="item">${picture ? `<img class="pimg" src="${esc(picture)}" alt="Foto della confezione">` : ""}<b>${esc(found.name)}</b><p>Per 100 g: ${v("kcal")} kcal, proteine ${v("prot")} g, carboidrati ${v("carb")} g, grassi ${v("fat")} g</p>
     <label>Grammi mangiati<input id="bcg" type="number" inputmode="decimal" value="${found.portion}"></label>${mealSelect(mealNow())}
     <button class="primary wide" data-act="off-add">Aggiungi al diario</button><button class="wide" data-act="off-edit">Controlla o correggi i valori</button></div>`);
   } catch (e) {
@@ -513,6 +557,8 @@ Object.assign(actions, {
 });
 
 document.addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.target.id === "pq") { ev.preventDefault(); ev.target.blur(); searchProducts(); } });
+// una foto che non si carica viene tolta
+document.addEventListener("error", ev => { if (ev.target.matches?.("img.thumb, img.pimg")) ev.target.style.visibility = "hidden"; }, true);
 document.addEventListener("input", ev => { if (ev.target.id === "mq") searchForMeal(ev.target.value); });
 document.addEventListener("change", ev => {
   const el = ev.target;
