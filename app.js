@@ -79,7 +79,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "1.7";
+const VERSION = "1.8";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";

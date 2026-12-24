@@ -239,7 +239,19 @@ function dialogBarcode(q = "") {
 
 // ----- ricerca per nome -----
 let outSel = "#bc-out", hits = [], picked = false, searchId = 0;
-const searchCache = new Map();
+// le ricerche riuscite restano sul telefono: rifarle non dipende dal server
+const CACHE_KEY = "dieta-ricerche";
+const searchCache = new Map((() => {
+  try { return JSON.parse(localStorage.getItem(CACHE_KEY) || "[]").filter(([, v]) => Date.now() - v.at < 30 * 864e5).map(([k, v]) => [k, v]); } catch { return []; }
+})());
+function remember(key, list) {
+  searchCache.delete(key); searchCache.set(key, { at: Date.now(), list });
+  while (searchCache.size > 40) searchCache.delete(searchCache.keys().next().value);
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify([...searchCache])); } catch { /* spazio pieno: resta in memoria */ }
+}
+const wait = ms => new Promise(ok => setTimeout(ok, ms));
+const SOURCE_KEY = "dieta-fonte";
+const lastSource = value => { try { if (value) localStorage.setItem(SOURCE_KEY, value); return localStorage.getItem(SOURCE_KEY); } catch { return null; } };
 const PS_FIELDS = "code,product_name,product_name_it,brands,quantity,image_front_small_url,image_small_url";
 // il ponte per la ricerca: quello indicato nelle Opzioni, o quello già usato per DeepSeek
 function bridgeUrl() {
@@ -247,7 +259,7 @@ function bridgeUrl() {
   return (db.bridge || fromAI?.base || "").replace(/\/+$/, "");
 }
 async function getJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
@@ -268,7 +280,7 @@ function broadQuery(words, fuzzy) {
   return `(${[...terms.values()].slice(0, 14).join(" OR ")})`;
 }
 // Open Food Facts non ha un indirizzo di ricerca sempre aperto ai browser: provo in ordine ponte, servizio nuovo, servizio vecchio
-async function searchOnline(q) {
+async function searchRound(q) {
   const bridge = bridgeUrl();
   const clean = q.toLowerCase().replace(/[^\p{L}\p{N}%' ]/gu, " ").replace(/\s+/g, " ").trim();
   const words = clean.split(" ").filter(w => !STOP.test(w));
@@ -276,9 +288,14 @@ async function searchOnline(q) {
   const sal = base => async (text, italy) => (await getJson(`${base}?${new URLSearchParams({ q: italy ? `${text} countries_tags:"en:italy"` : text, langs: "it", page_size: 30, fields: PS_FIELDS })}`)).hits;
   const old = async (text, italy) => (await getJson("https://world.openfoodfacts.org/cgi/search.pl?" + new URLSearchParams({ search_terms: text, search_simple: 1, action: "process", json: 1, page_size: 30, fields: PS_FIELDS,
     ...(italy ? { tagtype_0: "countries", tag_contains_0: "contains", tag_0: "italy" } : {}) }))).products;
-  const sources = [bridge && { run: sal(bridge + "/cerca"), lucene: true }, { run: sal("https://search.openfoodfacts.org/search"), lucene: true }, { run: old }].filter(Boolean);
+  const last = lastSource();
+  const sources = [bridge && { id: "ponte", run: sal(bridge + "/cerca"), lucene: true }, { id: "nuovo", run: sal("https://search.openfoodfacts.org/search"), lucene: true }, { id: "vecchio", run: old }]
+    .filter(Boolean).sort((a, b) => (b.id === last) - (a.id === last));
+  let failed = false, empty = false;
 
-  for (const { run, lucene } of sources) {
+  for (const { id, run, lucene } of sources) {
+    let incomplete = false;
+    const lost = () => { incomplete = true; };
     const found = new Map(); // codice → prodotto
     const ask = async (text, italy, exact) => {
       const list = await run(text, italy);
@@ -293,20 +310,40 @@ async function searchOnline(q) {
     const more = async italy => {
       if (lucene) {
         // se il servizio non capisce la ricerca approssimata, riprovo senza
-        try { await ask(broadQuery(words, true), italy); } catch { await ask(broadQuery(words, false), italy).catch(() => {}); }
+        try { await ask(broadQuery(words, true), italy); } catch { await ask(broadQuery(words, false), italy).catch(lost); }
       } else if (words.length > 1) {
-        for (const w of [...words].sort((a, b) => b.length - a.length).slice(0, 2)) await ask(w, italy).catch(() => {});
+        for (const w of [...words].sort((a, b) => b.length - a.length).slice(0, 2)) await ask(w, italy).catch(lost);
       }
     };
-    try { await ask(clean, true, true); } catch { continue; }
+    try { await ask(clean, true, true); } catch { failed = true; continue; }
     if (good() < 5) await more(true);
-    if (!good()) { await ask(clean, false, true).catch(() => {}); if (!good()) await more(false); }
+    if (!good()) { await ask(clean, false, true).catch(lost); if (!good()) await more(false); }
     const list = [...found.values()].filter(h => h.exact || h.score >= 0.55)
       .sort((a, b) => Math.round(b.score * 10) - Math.round(a.score * 10) || !!b.img - !!a.img).slice(0, 25);
+    // un elenco vuoto dopo richieste fallite non vuol dire che il prodotto non c'è
+    if (!list.length) { if (incomplete) failed = true; else empty = true; continue; }
+    lastSource(id);
     await addImages(list);
     return list;
   }
-  return null;
+  // "incerto": una fonte non trova nulla ma un'altra non ha risposto
+  return empty ? (failed ? "incerto" : []) : null;
+}
+// il server a tratti non risponde: riprovo da solo, con una pausa più lunga ogni volta
+async function searchOnline(q, progress) {
+  const start = Date.now();
+  let nothing = false;
+  for (const [i, pause] of [0, 1500, 4000].entries()) {
+    if (pause) {
+      if (Date.now() - start > 25000 || !navigator.onLine) break;
+      progress(`Open Food Facts è lento, riprovo (${i + 1} di 3)…`);
+      await wait(pause);
+    }
+    const list = await searchRound(q);
+    if (Array.isArray(list)) return list;
+    if (list === "incerto") { nothing = true; if (i) break; }
+  }
+  return nothing ? [] : null;
 }
 // se la ricerca non ha restituito foto, le chiedo tutte insieme con i codici
 async function addImages(list) {
@@ -329,12 +366,16 @@ async function searchProducts() {
   stopScan(); $("#bc-out").innerHTML = ""; outSel = "#ps-out";
   const id = ++searchId, key = q.toLowerCase();
   $("#ps-out").innerHTML = `<p class="mute">Cerco…</p>`;
-  const list = searchCache.get(key) || await searchOnline(q);
-  if (id !== searchId || !$("#ps-out") || $("#pq").value.trim() !== q) return;
-  if (list) { searchCache.set(key, list); hits = list; return showHits(); }
+  const current = () => id === searchId && $("#ps-out") && $("#pq").value.trim() === q;
+  const saved = searchCache.get(key)?.list;
+  const list = saved || await searchOnline(q, text => { if (current()) $("#ps-out").innerHTML = `<p class="mute">${text}</p>`; });
+  if (!current()) return;
+  if (list) { if (!saved && list.length) remember(key, list); hits = list; return showHits(); }
   hits = [];
-  $("#ps-out").innerHTML = `<p class="warn">La ricerca per nome non risponde. ${bridgeUrl() ? "Aggiorna il codice del ponte (vedi istruzioni) o riprova tra un minuto." : "Open Food Facts spesso la blocca ai browser: riprova tra un minuto, oppure attiva il ponte gratuito (vedi istruzioni e Opzioni)."}</p>
-  <p class="mute">Il codice a barre qui sotto funziona comunque.</p><button class="wide" data-act="ps-manual">Crea il cibo a mano o dall'etichetta</button>`;
+  $("#ps-out").innerHTML = `<p class="warn">${navigator.onLine ? "Open Food Facts non risponde in questo momento: è il loro server, non il tuo telefono." : "Sei senza connessione."}</p>
+  <button class="primary wide" data-act="prod-search">Riprova</button>
+  ${navigator.onLine && !lastSource() && !bridgeUrl() ? `<p class="mute">Se succede sempre, attiva il ponte gratuito (vedi istruzioni e Opzioni).</p>` : ""}
+  <button class="wide" data-act="ps-manual">Crea il cibo a mano o dall'etichetta</button>`;
 }
 const bcMsg = html => {
   const o = $(outSel); if (!o) return;
@@ -425,17 +466,33 @@ function fromOff(code, p) {
   const name = [p.product_name_it || p.product_name || "Prodotto " + code, (p.brands || "").split(",")[0]].filter(Boolean).join(" · ").slice(0, 60);
   return { name, code, per100: toVector(obj), portion: Math.round(Number(p.serving_quantity)) || 100, src: "off" };
 }
+let lookupId = 0, retryCode = "";
+// riprova se il server è in difficoltà (errori 5xx o nessuna risposta); un prodotto mancante (404) non è un errore
+async function fetchProduct(url, wanted) {
+  for (const pause of [0, 1200, 3000]) {
+    if (pause) await wait(pause);
+    if (!wanted()) break;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+      if (res.status === 429) throw new Error("429");
+      if (res.status < 500) return res;
+    } catch (e) { if (e.message === "429") throw e; }
+    if (!navigator.onLine) break;
+  }
+  throw new Error("server");
+}
 async function lookup(code) {
   code = String(code).replace(/\D/g, "");
   if (code.length < 8 || code.length > 14) return bcMsg(`<p class="warn">Il codice deve avere da 8 a 14 cifre.</p>`);
   if ($("#code") && outSel === "#bc-out") $("#code").value = code;
   const mine = db.custom.find(c => c.code === code);
   if (mine) return dialogGrams(catalog().find(f => f.name === mine.name));
+  const mineId = ++lookupId;
   bcMsg(`<p class="mute">Cerco ${code}…</p>`);
   const fields = "product_name,product_name_it,brands,nutriments,serving_quantity,image_front_url";
   try {
-    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}?fields=${fields}`);
-    if (res.status === 429 || res.status === 503) throw new Error("Troppe richieste a Open Food Facts: aspetta un minuto.");
+    const res = await fetchProduct(`https://world.openfoodfacts.org/api/v2/product/${code}?fields=${fields}`, () => mineId === lookupId);
+    if (mineId !== lookupId) return;
     const data = await res.json().catch(() => ({}));
     if (!data.product) return notFound(code, "Questo prodotto non è in Open Food Facts.");
     found = fromOff(code, data.product);
@@ -446,7 +503,9 @@ async function lookup(code) {
     <label>Grammi mangiati<input id="bcg" type="number" inputmode="decimal" value="${found.portion}"></label>${mealSelect(mealNow())}
     <button class="primary wide" data-act="off-add">Aggiungi al diario</button><button class="wide" data-act="off-edit">Controlla o correggi i valori</button></div>`);
   } catch (e) {
-    bcMsg(`<p class="warn">${e instanceof TypeError ? "Non riesco a contattare Open Food Facts: controlla la connessione." : esc(e.message)}</p>`);
+    if (mineId !== lookupId) return;
+    retryCode = code;
+    bcMsg(`<p class="warn">${!navigator.onLine ? "Sei senza connessione." : e.message === "429" ? "Troppe richieste a Open Food Facts: aspetta un minuto." : "Open Food Facts non risponde in questo momento: è il loro server, non il tuo telefono."}</p><button class="primary wide" data-act="retry-code">Riprova</button>`);
   }
 }
 let notFoundCode = "";
@@ -541,6 +600,7 @@ Object.assign(actions, {
   "prod-from-q": () => { dialogBarcode($("#q").value.trim()); searchProducts(); },
   "prod-pick": el => { outSel = "#ps-out"; picked = true; lookup(hits[+el.dataset.i].code); },
   "ps-back": showHits,
+  "retry-code": () => lookup(retryCode),
   "ps-manual": () => dialogFood(null, { name: $("#pq").value.trim().slice(0, 60), per100: NKEYS.map(() => null), portion: 100, src: "u" }),
   "scan-live": scanLive,
   "code-search": () => { stopScan(); outSel = "#bc-out"; picked = false; $("#ps-out").innerHTML = ""; lookup($("#code").value); },
