@@ -34,7 +34,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "1.5";
+const VERSION = "1.6";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";
@@ -152,7 +152,7 @@ const mealSelect = sel => `<label>Pasto<select id="meal">${MEALS.map(m => `<opti
 
 function dialogAdd() {
   openDialog(`<h2>Aggiungi cibo</h2>
-  <div class="row three"><button data-act="ai-photo">📷 Foto</button><button data-act="ai-text">✍️ Descrivi</button><button data-act="barcode">🏷️ Codice</button></div>
+  <div class="row three"><button data-act="ai-photo">📷 Foto</button><button data-act="ai-text">✍️ Descrivi</button><button data-act="barcode">🏷️ Prodotti</button></div>
   <div class="row seg"><button class="on" data-act="add-list" data-list="search">Cerca</button><button data-act="add-list" data-list="recent">Recenti</button><button data-act="add-list" data-list="meals">I miei pasti</button></div>
   <label id="search-box">Cerca nel catalogo<input id="q" type="search" placeholder="es. pasta, mela, pizza" autocomplete="off"></label>
   <ul class="list" id="results"></ul>
@@ -164,6 +164,8 @@ function renderResults(q) {
   results = search(q).slice(0, q ? 30 : 12);
   $("#results").innerHTML = results.map((f, i) => `<li data-act="pick" data-i="${i}"><span>${esc(f.name)}</span><span class="mute">${f.per100[0] == null ? "?" : Math.round(f.per100[0])} kcal/100 g</span></li>`).join("")
     || `<li>Nessun risultato</li>`;
+  // la ricerca online parte solo se toccata: Open Food Facts limita le richieste
+  if (q.trim().length > 1) $("#results").insertAdjacentHTML("beforeend", `<li data-act="prod-from-q"><span><b>Cerca “${esc(q.trim())}” tra i prodotti confezionati</b></span><span class="mute">›</span></li>`);
 }
 function dialogGrams(food, entry, grams) {
   pending = { food, entry };
@@ -321,6 +323,10 @@ function viewSettings() {
     custom: "Qualsiasi servizio compatibile OpenAI che accetti chiamate dal browser, per esempio OpenRouter. Per le foto serve un modello che legga immagini." }[a.provider]}</p>
   ${a.provider === "deepseek" ? `<label>Ragionamento<select id="think">${[["off", "Spento (più veloce ed economico)"], ["low", "Basso"], ["high", "Alto (predefinito)"], ["max", "Massimo (più lento e costoso)"]].map(([v, t]) => `<option value="${v}" ${v === (a.think || "high") ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
   <button class="primary wide" data-act="save-ai">Salva</button><button class="wide" data-act="test-ai">Prova il collegamento</button><div id="ai-out"></div></div>
+  <div class="card"><h2>Ricerca prodotti</h2>
+  <label>Indirizzo del ponte (facoltativo)<input id="bridge" type="url" value="${esc(db.bridge || "")}" placeholder="${esc(bridgeUrl() || "https://…workers.dev")}"></label>
+  <p class="mute">Serve solo se la ricerca per nome non risponde. ${!db.bridge && bridgeUrl() ? "Ora uso quello di DeepSeek." : ""}</p>
+  <button class="wide" data-act="save-bridge">Salva</button></div>
   <div class="card"><h2>Backup</h2><p class="mute">I dati stanno solo su questo telefono: se cancelli i dati del browser li perdi. La API key non viene esportata.</p>
   <button class="wide" data-act="export">Esporta i dati</button>
   <label>Importa un backup<input id="import" type="file" accept="application/json,.json"></label></div>
@@ -349,7 +355,7 @@ async function importData(file) {
     if (!(data.weights || []).every(w => /^\d{4}-\d\d-\d\d$/.test(w.date) && typeof w.kg === "number" && (w.waist === undefined || typeof w.waist === "number"))) throw 0;
     if (!(data.hidden || []).every(h => typeof h === "string")) throw 0;
     if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
-    db = { ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved };
+    db = { ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved, bridge: db.bridge };
     save(); applyTheme(); render(); toast("Backup importato.");
   } catch { toast("Questo file non è un backup valido."); }
 }
@@ -438,6 +444,11 @@ const actions = {
   "ai-targets": el => runAI(el, proposeTargets),
   "ai-accept": () => { Object.assign(db.overrides, aiTargets); save(); render(); toast("Valori aggiornati."); },
   "save-ai": () => { saveAI(); toast("Salvato."); },
+  "save-bridge": () => {
+    const v = $("#bridge").value.trim().replace(/\/+$/, "");
+    if (v && !/^https:\/\/\S+$/i.test(v)) return toast("L'indirizzo deve iniziare con https://");
+    db.bridge = v; save(); render(); toast("Salvato.");
+  },
   "test-ai": el => runAI(el, async () => {
     saveAI();
     await aiCall(db.ai, 'Rispondi SOLO con questo JSON: {"ok":true}');

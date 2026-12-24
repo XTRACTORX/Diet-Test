@@ -223,16 +223,80 @@ function stopScan() {
   if (!scan) return;
   clearInterval(scan.timer); scan.stream?.getTracks().forEach(t => t.stop()); scan = null;
 }
-function dialogBarcode() {
-  openDialog(`<h2>Codice a barre</h2>
+function dialogBarcode(q = "") {
+  outSel = "#bc-out"; hits = []; picked = false;
+  openDialog(`<h2>Prodotti confezionati</h2>
+  <label>Cerca per nome e marca<div class="row"><input id="pq" type="search" enterkeyhint="search" autocomplete="off" placeholder="es. gocciole pavesi" value="${esc(q)}"><button class="fix" data-act="prod-search">Cerca</button></div></label>
+  <div id="ps-out"></div>
+  <h3>Oppure con il codice a barre</h3>
   <button class="primary wide" data-act="scan-live">Inquadra con la fotocamera</button>
   <video id="video" playsinline muted hidden></video>
-  <label>Oppure scegli o scatta una foto del codice<input id="bcfile" type="file" accept="image/*"></label>
+  <label>Scegli o scatta una foto del codice<input id="bcfile" type="file" accept="image/*"></label>
   <label>Oppure scrivi il numero<div class="row"><input id="code" type="text" inputmode="numeric" placeholder="es. 8001234567890"><button class="fix" data-act="code-search">Cerca</button></div></label>
   <div id="bc-out"></div>
   <p class="mute">Dati prodotti: Open Food Facts (ODbL), inseriti dai volontari: confrontali con l'etichetta.</p>`);
 }
-const bcMsg = html => { const o = $("#bc-out"); if (o) o.innerHTML = html; };
+
+// ----- ricerca per nome -----
+let outSel = "#bc-out", hits = [], picked = false, searchId = 0;
+const searchCache = new Map();
+const PS_FIELDS = "code,product_name,product_name_it,brands,quantity";
+// il ponte per la ricerca: quello indicato nelle Opzioni, o quello già usato per DeepSeek
+function bridgeUrl() {
+  const fromAI = [db.ai, db.aiSaved?.deepseek].find(a => a?.provider === "deepseek" && a.base && a.base.replace(/\/+$/, "") !== AI_PRESETS.deepseek.base);
+  return (db.bridge || fromAI?.base || "").replace(/\/+$/, "");
+}
+async function getJson(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+function normalizeHit(h) {
+  let brand = String([].concat(h.brands || [])[0] || "").split(",")[0].replace(/^[a-z]{2}:/, "").trim();
+  if (brand === brand.toLowerCase()) brand = brand.replace(/-/g, " ").replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
+  return { code: String(h.code || "").replace(/\D/g, ""), name: String(h.product_name_it || h.product_name || "").trim(), brand, qty: String(h.quantity || "") };
+}
+// Open Food Facts non ha un indirizzo di ricerca sempre aperto ai browser: provo in ordine ponte, servizio nuovo, servizio vecchio
+async function searchOnline(q) {
+  const bridge = bridgeUrl();
+  const words = q.toLowerCase().replace(/[^\p{L}\p{N}%' ]/gu, " ").replace(/\s+/g, " ").trim();
+  const italy = `${words} countries_tags:"en:italy"`;
+  const sal = base => async onlyItaly => (await getJson(`${base}?${new URLSearchParams({ q: onlyItaly ? italy : words, langs: "it", page_size: 20, fields: PS_FIELDS })}`)).hits;
+  const old = async onlyItaly => (await getJson("https://world.openfoodfacts.org/cgi/search.pl?" + new URLSearchParams({ search_terms: words, search_simple: 1, action: "process", json: 1, page_size: 20, fields: PS_FIELDS,
+    ...(onlyItaly ? { tagtype_0: "countries", tag_contains_0: "contains", tag_0: "italy" } : {}) }))).products;
+  for (const source of [bridge && sal(bridge + "/cerca"), sal("https://search.openfoodfacts.org/search"), old].filter(Boolean)) {
+    try {
+      let list = await source(true);
+      if (!Array.isArray(list)) throw new Error("risposta inattesa");
+      if (!list.length) list = await source(false);
+      return list.map(normalizeHit).filter(h => h.code.length >= 8 && h.name);
+    } catch { /* si prova la fonte successiva */ }
+  }
+  return null;
+}
+function showHits() {
+  picked = false;
+  const out = $("#ps-out"); if (!out) return;
+  out.innerHTML = hits.length ? `<ul class="list">${hits.map((h, i) => `<li data-act="prod-pick" data-i="${i}"><span>${esc(h.name)}${h.brand || h.qty ? `<br><span class="mute">${esc([h.brand, h.qty].filter(Boolean).join(", "))}</span>` : ""}</span><span class="mute">›</span></li>`).join("")}</ul>`
+    : `<p class="mute">Nessun prodotto trovato. Prova con meno parole, per esempio solo nome o marca.</p><button class="wide" data-act="ps-manual">Crea il cibo a mano o dall'etichetta</button>`;
+}
+async function searchProducts() {
+  const q = $("#pq").value.trim();
+  if (q.length < 2) return toast("Scrivi almeno 2 lettere.");
+  stopScan(); $("#bc-out").innerHTML = ""; outSel = "#ps-out";
+  const id = ++searchId, key = q.toLowerCase();
+  $("#ps-out").innerHTML = `<p class="mute">Cerco…</p>`;
+  const list = searchCache.get(key) || await searchOnline(q);
+  if (id !== searchId || !$("#ps-out") || $("#pq").value.trim() !== q) return;
+  if (list) { searchCache.set(key, list); hits = list; return showHits(); }
+  hits = [];
+  $("#ps-out").innerHTML = `<p class="warn">La ricerca per nome non risponde. ${bridgeUrl() ? "Aggiorna il codice del ponte (vedi istruzioni) o riprova tra un minuto." : "Open Food Facts spesso la blocca ai browser: riprova tra un minuto, oppure attiva il ponte gratuito (vedi istruzioni e Opzioni)."}</p>
+  <p class="mute">Il codice a barre qui sotto funziona comunque.</p><button class="wide" data-act="ps-manual">Crea il cibo a mano o dall'etichetta</button>`;
+}
+const bcMsg = html => {
+  const o = $(outSel); if (!o) return;
+  o.innerHTML = (picked && outSel === "#ps-out" ? `<button class="small" data-act="ps-back">‹ Risultati</button>` : "") + html;
+};
 function loadZxing() {
   if (window.ZXing) return Promise.resolve();
   return new Promise((ok, ko) => {
@@ -266,7 +330,7 @@ function drawTo(source, w, h, max, turn) {
   return c;
 }
 async function scanLive() {
-  stopScan();
+  stopScan(); outSel = "#bc-out"; picked = false; $("#ps-out").innerHTML = "";
   const video = $("#video"), mine = scan = {};
   try {
     const detect = await makeDetector();
@@ -288,7 +352,7 @@ async function scanLive() {
   }
 }
 async function scanPhoto(file) {
-  stopScan(); bcMsg(`<p class="mute">Leggo il codice…</p>`);
+  stopScan(); outSel = "#bc-out"; picked = false; $("#ps-out").innerHTML = ""; bcMsg(`<p class="mute">Leggo il codice…</p>`);
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error("Non riesco ad aprire questa immagine.")); i.src = url; });
@@ -321,7 +385,7 @@ function fromOff(code, p) {
 async function lookup(code) {
   code = String(code).replace(/\D/g, "");
   if (code.length < 8 || code.length > 14) return bcMsg(`<p class="warn">Il codice deve avere da 8 a 14 cifre.</p>`);
-  if ($("#code")) $("#code").value = code;
+  if ($("#code") && outSel === "#bc-out") $("#code").value = code;
   const mine = db.custom.find(c => c.code === code);
   if (mine) return dialogGrams(catalog().find(f => f.name === mine.name));
   bcMsg(`<p class="mute">Cerco ${code}…</p>`);
@@ -428,9 +492,14 @@ Object.assign(actions, {
   unhide: () => { db.hidden = []; save(); dialogMissing(); },
   "ai-missing": el => runAI(el, missingAdvice),
 
-  barcode: dialogBarcode,
+  barcode: () => dialogBarcode(),
+  "prod-search": searchProducts,
+  "prod-from-q": () => { dialogBarcode($("#q").value.trim()); searchProducts(); },
+  "prod-pick": el => { outSel = "#ps-out"; picked = true; lookup(hits[+el.dataset.i].code); },
+  "ps-back": showHits,
+  "ps-manual": () => dialogFood(null, { name: $("#pq").value.trim().slice(0, 60), per100: NKEYS.map(() => null), portion: 100, src: "u" }),
   "scan-live": scanLive,
-  "code-search": () => { stopScan(); lookup($("#code").value); },
+  "code-search": () => { stopScan(); outSel = "#bc-out"; picked = false; $("#ps-out").innerHTML = ""; lookup($("#code").value); },
   "off-add": () => {
     const g = num($("#bcg").value), meal = $("#meal").value;
     if (!(g > 0 && g <= 5000)) return toast("Scrivi i grammi.");
@@ -443,6 +512,7 @@ Object.assign(actions, {
   "nf-manual": () => dialogFood(null, { name: "", code: notFoundCode, per100: NKEYS.map(() => null), portion: 100, src: "u" }),
 });
 
+document.addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.target.id === "pq") { ev.preventDefault(); ev.target.blur(); searchProducts(); } });
 document.addEventListener("input", ev => { if (ev.target.id === "mq") searchForMeal(ev.target.value); });
 document.addEventListener("change", ev => {
   const el = ev.target;

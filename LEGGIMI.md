@@ -28,9 +28,18 @@ Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati
 ## Funzioni veloci
 - **Pasti:** "Recenti" e "I miei pasti" quando aggiungi un cibo; "Salva pasto" nel diario; "Copia un giorno".
 - **Peso:** scheda "Andamento". La tendenza compare con almeno 4 pesate su 2 settimane.
-- **Codice a barre:** "Codice" → fotocamera, foto o numero. Serve internet, tranne per i prodotti già salvati.
+- **Prodotti confezionati:** "Prodotti" → cerca per nome e marca, oppure codice a barre (fotocamera, foto o numero). Serve internet, tranne per i prodotti già salvati.
   Se il prodotto manca, inserisci i valori a mano o fotografa l'etichetta (con l'IA).
 - **Cosa mi manca:** nel diario. I suggerimenti funzionano anche senza IA.
+
+## Se la ricerca per nome non risponde
+Open Food Facts spesso la blocca alle app nel browser. Il codice a barre funziona lo stesso.
+Per attivare la ricerca (gratis, vale per tutti e due):
+1. Account gratuito su cloudflare.com → Workers & Pages → crea un Worker (o apri quello già usato per DeepSeek).
+2. "Edit code": sostituisci tutto con `ponte-deepseek-worker.js`, metti in `SITO` il tuo indirizzo
+   (solo `https://TUONOME.github.io`) → Deploy.
+3. Nell'app: Opzioni → Ricerca prodotti → incolla l'URL del Worker → Salva.
+   Se usi già il ponte per DeepSeek, ti basta il punto 2.
 
 ## Da sapere
 - **Backup:** Opzioni → "Esporta i dati", ogni tanto. Cancellando i dati del browser si perde tutto.
