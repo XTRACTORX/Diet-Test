@@ -1,5 +1,6 @@
 // Calcolo del fabbisogno e dei voti. Nessuna dipendenza dall'interfaccia.
-// Riferimenti: EFSA (Dietary Reference Values) per adulti; Mifflin-St Jeor / Katch-McArdle per le calorie.
+// Riferimenti: EFSA (Dietary Reference Values) per adulti; OMS per gli zuccheri liberi;
+// Mifflin-St Jeor per le calorie (Katch-McArdle solo con massa grassa misurata).
 const IDX = Object.fromEntries(NKEYS.map((k, i) => [k, i]));
 
 // type: range = stare vicino al valore, min = raggiungerlo, max = non superarlo
@@ -9,7 +10,7 @@ const NUTRIENTS = [
   { k: "carb", n: "Carboidrati", u: "g", g: "macro", type: "range", w: 1.5 },
   { k: "fat", n: "Grassi", u: "g", g: "macro", type: "range", w: 1.5 },
   { k: "fib", n: "Fibre", u: "g", g: "limiti", type: "min", w: 2 },
-  { k: "zuc", n: "Zuccheri totali", u: "g", g: "limiti", type: "max", w: 1.5 },
+  { k: "zuc", n: "Zuccheri liberi (stima)", u: "g", g: "limiti", type: "max", w: 1.5 },
   { k: "sat", n: "Grassi saturi", u: "g", g: "limiti", type: "max", w: 2 },
   { k: "na", n: "Sodio", u: "mg", g: "limiti", type: "max", w: 2 },
   { k: "k", n: "Potassio", u: "mg", g: "minerali", type: "min", w: 1 },
@@ -34,13 +35,27 @@ const NUTRIENTS = [
 const GROUPS = { kcal: "Calorie", macro: "Macronutrienti", limiti: "Fibre, zuccheri, saturi, sale", minerali: "Sali minerali", vitamine: "Vitamine" };
 const LEVELS = { 4: "Sana", 3: "Abbastanza sana", 2: "Mediocre", 1: "Scarsa" };
 
+// Gli zuccheri di frutta intera, verdura e latte/yogurt bianco non sono "liberi" (OMS): non si contano.
+const DAIRY = ["Latte intero", "Latte parzialmente scremato", "Yogurt bianco intero", "Yogurt greco 0%", "Yogurt greco intero", "Fiocchi di latte"];
+const INTRINSIC = new Set((typeof FOODS === "undefined" ? [] : FOODS)
+  .filter(f => f[1] === "Verdura" || f[1] === "Frutta e frutta secca" || DAIRY.includes(f[0])).map(f => f[0]));
+
+// valore per 100 g di un nutriente, come lo si conta nei voti (null = sconosciuto)
+function valueOf(food, k) {
+  if (k === "zuc" && INTRINSIC.has(food.name)) return 0;
+  const v = food.per100[IDX[k]];
+  // niacina equivalente (EFSA): il triptofano delle proteine vale circa 1 mg ogni 6 g di proteine
+  if (k === "b3" && v != null) return v + (food.per100[IDX.prot] || 0) / 6;
+  return v;
+}
+
 function profileComplete(p) {
   return !!p && (p.sex === "m" || p.sex === "f") && p.age >= 18 && p.age <= 100 &&
     p.weight >= 35 && p.weight <= 300 && p.height >= 120 && p.height <= 230;
 }
 
 function energy(p) {
-  const lbm = p.bf > 3 && p.bf < 65 ? p.weight * (1 - p.bf / 100) : null;
+  const lbm = p.bfMeasured && p.bf > 3 && p.bf < 65 ? p.weight * (1 - p.bf / 100) : null;
   const bmr = lbm ? 370 + 21.6 * lbm
     : 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === "m" ? 5 : -161);
   const tdee = bmr * (p.activity || 1.375);
@@ -61,14 +76,14 @@ function energy(p) {
 // kcalChosen: calorie scelte a mano, da cui ricalcolare i macro
 function computeTargets(p, kcalChosen) {
   const e = energy(p), m = p.sex === "m", kcal = kcalChosen > 0 ? kcalChosen : e.kcal;
-  // oltre BMI 30 le proteine si calcolano sul peso a BMI 27, per non gonfiarle
-  const refW = e.bmi > 30 ? 27 * (p.height / 100) ** 2 : p.weight;
+  // le proteine si calcolano al massimo sul peso a BMI 27, per non gonfiarle
+  const refW = Math.min(p.weight, 27 * (p.height / 100) ** 2);
   const perKg = p.goals?.perdere && p.goals?.massa ? 1.8 : p.goals?.perdere || p.goals?.massa ? 1.6 : 1.0;
   const prot = refW * perKg;
   const fat = kcal * 0.3 / 9;
   const t = {
     kcal, prot, fat, carb: (kcal - prot * 4 - fat * 9) / 4,
-    fib: 25, zuc: 90 * kcal / 2000, sat: kcal * 0.1 / 9, na: 2000,
+    fib: 25, zuc: kcal * 0.1 / 4, sat: kcal * 0.1 / 9, na: 2000,
     k: 3500, ca: p.age < 25 ? 1000 : 950, fe: m ? 11 : (p.age < 50 ? 16 : 11),
     mg: m ? 350 : 300, zn: m ? 11.7 : 9.3, p: 550, se: 70,
     vA: m ? 750 : 650, vC: m ? 110 : 95, vD: 15, vE: m ? 13 : 11,
@@ -81,7 +96,10 @@ function computeTargets(p, kcalChosen) {
 
 // Valori calcolati + modifiche fatte a mano (o proposte dall'IA e accettate)
 function targetsFor(p, overrides) {
-  return { ...computeTargets(p, overrides?.kcal), ...(overrides || {}) };
+  const o = overrides || {}, t = { ...computeTargets(p, o.kcal), ...o };
+  // proteine o grassi scelti a mano: i carboidrati coprono il resto, così i conti tornano
+  if ((o.prot != null || o.fat != null) && o.carb == null) t.carb = Math.max(0, Math.round((t.kcal - t.prot * 4 - t.fat * 9) / 4));
+  return t;
 }
 
 // Limita i valori proposti dall'esterno (IA o inserimento errato) a un intervallo sensato
@@ -109,7 +127,7 @@ function totals(entries) {
     const weight = Math.max((e.per100[IDX.kcal] || 0) * e.grams / 100, 1);
     weightAll += weight;
     NKEYS.forEach((k, i) => {
-      const v = e.per100[i];
+      const v = valueOf(e, k);
       if (v != null) { sum[k] += v * e.grams / 100; known[k] += weight; }
     });
   }
@@ -118,7 +136,16 @@ function totals(entries) {
   return { sum, coverage };
 }
 
-function levelFor(n, amount, target) {
+// intervalli EFSA per gli adulti: carboidrati 45-60% e grassi 20-35% delle calorie
+const RANGES = { carb: [0.45, 0.6, 4], fat: [0.2, 0.35, 9] };
+// l'intervallo si allarga quanto basta per contenere il valore scelto
+function bounds(k, targets) {
+  const r = RANGES[k];
+  if (!r) return null;
+  return [Math.round(Math.min(targets.kcal * r[0] / r[2], targets[k] * 0.9)), Math.round(Math.max(targets.kcal * r[1] / r[2], targets[k] * 1.1))];
+}
+
+function levelFor(n, amount, target, range) {
   const r = amount / target;
   if (n.ul && amount > n.ul) return { level: 1, hint: "troppo" };
   if (n.type === "max") {
@@ -126,6 +153,10 @@ function levelFor(n, amount, target) {
   }
   if (n.type === "min") {
     return { level: r >= 0.9 ? 4 : r >= 0.7 ? 3 : r >= 0.5 ? 2 : 1, hint: r < 0.9 ? "poco" : "" };
+  }
+  if (range) {
+    const [lo, hi] = range, out = amount < lo ? (lo - amount) / lo : amount > hi ? (amount - hi) / hi : 0;
+    return { level: out === 0 ? 4 : out <= 0.1 ? 3 : out <= 0.25 ? 2 : 1, hint: !out ? "" : amount > hi ? "troppo" : "poco" };
   }
   // le proteine sopra il valore, fino a una volta e mezzo, non sono un problema
   const d = n.k === "prot" && r > 1 ? Math.max(0, r - 1.5) : Math.abs(r - 1);
@@ -139,7 +170,9 @@ function evaluate({ sum, coverage }, targets, show, open) {
     if (show && show[n.g] === false) continue;
     const amount = sum[n.k], target = targets[n.k];
     const row = { ...n, amount, target, ratio: amount / target };
-    const res = levelFor(n, amount, target);
+    const range = bounds(n.k, targets);
+    if (range) [row.lo, row.hi] = range;
+    const res = levelFor(n, amount, target, range);
     const over = res.hint === "troppo";
     if (coverage[n.k] < 0.7 && !(over && (n.type === "max" || n.ul))) row.status = "incompleto";
     else if (open && !over) row.status = "in-corso";
@@ -158,6 +191,9 @@ function overall(rows, amountKcal, bmr) {
   let warning = "";
   const kcalRow = rated.find(r => r.k === "kcal");
   if (kcalRow && kcalRow.level === 1) level = Math.min(level, 2);
+  // un limite sforato di molto non può essere compensato da tante vitamine
+  const bad = rated.filter(r => r.level === 1 && ["sat", "na", "zuc"].includes(r.k)).length;
+  if (bad) level = Math.min(level, bad > 1 ? 2 : 3);
   if (amountKcal < bmr * 0.8) {
     level = 1;
     warning = "Hai registrato molto meno di quanto il corpo consuma a riposo. Se non hai dimenticato nulla, è troppo poco anche per dimagrire.";
@@ -165,4 +201,4 @@ function overall(rows, amountKcal, bmr) {
   return { level, warning };
 }
 
-if (typeof module !== "undefined") module.exports = { computeTargets, sanitizeTargets, energy, totals, evaluate, overall, levelFor, NUTRIENTS };
+if (typeof module !== "undefined") module.exports = { targetsFor, bounds, computeTargets, sanitizeTargets, energy, totals, evaluate, overall, levelFor, NUTRIENTS };

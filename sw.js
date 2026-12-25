@@ -1,5 +1,5 @@
 // Prima la rete (così gli aggiornamenti arrivano), senza rete usa la copia salvata.
-const CACHE = "dieta-v7";
+const CACHE = "dieta-v8";
 const FILES = ["./", "index.html", "style.css", "foods.js", "core.js", "ai.js", "app.js", "features.js", "zxing.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));

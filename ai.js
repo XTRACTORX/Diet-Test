@@ -65,7 +65,8 @@ function parseJson(text) {
   catch { throw new Error("L'IA ha risposto in modo non leggibile. Riprova."); }
 }
 
-const UNITS_HINT = "kcal; prot, carb, zuc, fib, fat, sat in grammi; na, k, ca, fe, mg, zn, p, vC, vE, b1, b2, b3, b6 in mg; se, vA, vD, fol, b12 in microgrammi";
+const UNITS_HINT = "kcal; prot, carb, zuc, fib, fat, sat in grammi; na, k, ca, fe, mg, zn, p, vC, vE, b1, b2, b3, b6 in mg; se, vA, vD, fol, b12 in microgrammi; carb = carboidrati disponibili, senza le fibre (come nelle etichette europee); vA in retinolo equivalenti";
+const SUGAR_HINT = "In zuc non contare gli zuccheri naturalmente presenti in frutta fresca intera, verdura e latte o yogurt bianco.";
 
 // Converte l'oggetto {chiave: valore} dell'IA nel vettore usato dall'app
 function toVector(obj) {
@@ -83,6 +84,7 @@ function mealPrompt(description, catalog) {
 Elenca ogni alimento presente con una stima dei grammi della porzione mangiata.
 Se un alimento corrisponde a una voce di questo catalogo, copia il nome ESATTO in "catalogo"; altrimenti metti null e fornisci "per100" con i valori per 100 g (${UNITS_HINT}; null se non lo sai).
 Attento a crudo/cotto. Considera anche olio e condimenti probabili.
+${SUGAR_HINT}
 Catalogo: ${catalog.join(" | ")}
 Rispondi SOLO con JSON: {"alimenti":[{"nome":"...","grammi":0,"catalogo":null,"per100":{"kcal":0,"prot":0}}]}
 Se non riconosci cibo: {"alimenti":[]}`;
@@ -90,6 +92,7 @@ Se non riconosci cibo: {"alimenti":[]}`;
 
 function foodPrompt(name) {
   return `Valori nutrizionali medi per 100 g di "${name}" (${UNITS_HINT}). Usa null se non hai un dato affidabile.
+${SUGAR_HINT}
 Rispondi SOLO con JSON: {"per100":{${NKEYS.map(k => `"${k}":0`).join(",")}}}`;
 }
 
@@ -97,6 +100,7 @@ function targetsPrompt(p, base, notes) {
   return `Adulto: sesso ${p.sex}, ${p.age} anni, ${p.weight} kg, ${p.height} cm, massa grassa ${p.bf || "non nota"} %, fattore di attività ${p.activity}, obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ") || "nessuno"}.
 ${notes ? `Note dell'utente: "${notes}".` : ""}
 Fabbisogni giornalieri già calcolati con le linee guida EFSA (${UNITS_HINT}): ${JSON.stringify(base)}.
+zuc è il limite di zuccheri liberi (aggiunti e dei succhi).
 Le calorie non possono scendere sotto ${Math.round(energy(p).floor)}. Proteine*4 + carboidrati*4 + grassi*9 deve dare le calorie.
 Proponi modifiche solo dove età, attività, obiettivi o note le giustificano. Non sostituirti a un medico.
 Rispondi SOLO con JSON: {"valori":{"chiave":numero},"spiegazione":"massimo 3 frasi in italiano"}`;

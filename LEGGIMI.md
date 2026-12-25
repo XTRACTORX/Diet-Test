@@ -46,10 +46,14 @@ Per attivare la ricerca (gratis, vale per tutti e due):
 - **Backup:** Opzioni → "Esporta i dati", ogni tanto. Cancellando i dati del browser si perde tutto.
 - **Foto:** i grammi stimati possono sbagliare di parecchio. Controllali sempre.
 - **Sale e olio:** vanno registrati, altrimenti sodio, grassi e calorie risultano più bassi del vero.
-- **Voti:** stime per adulti sani su riferimenti EFSA. Non valgono in gravidanza o allattamento
-  e non sostituiscono un medico o un dietista.
-- **Dati dei cibi:** USDA FoodData Central (pubblico dominio), quindi alimenti di tipo americano:
+- **Voti:** stime per adulti sani. Non valgono in gravidanza o allattamento e non sostituiscono un medico o un dietista.
+  Un giorno solo dice poco: per vitamine e minerali guarda la media in "Andamento".
+- **Come si calcola:** calorie con Mifflin-St Jeor (Katch-McArdle solo se la massa grassa è misurata);
+  fabbisogni EFSA; carboidrati 45-60% e grassi 20-35% delle calorie; zuccheri liberi sotto il 10% (OMS),
+  senza contare frutta, verdura e latte.
+- **Dati dei cibi:** in gran parte USDA FoodData Central (pubblico dominio), quindi alimenti di tipo americano:
   per prodotti italiani di marca crea un cibo con i valori dell'etichetta.
+  Mozzarella, Parmigiano e prosciutto cotto hanno i macro e il sodio di tabelle italiane.
   Bresaola e pane carasau hanno valori approssimativi (solo macro e sodio).
 - **Prodotti confezionati:** dati di Open Food Facts (openfoodfacts.org, licenza ODbL), inseriti da volontari.
 - **Lettore di codici:** ZXing (licenza Apache 2.0).

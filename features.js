@@ -138,7 +138,9 @@ function weightCard() {
   <label>Data<input id="wdate" type="date" value="${today()}" max="${today()}"></label>
   <button class="primary wide" data-act="add-weight">Segna la pesata</button>`;
   if (!list.length) return html + `<p class="mute">Pesati al mattino, sempre nelle stesse condizioni: 2 o 3 volte a settimana bastano.</p></div>`;
-  html += chart(list) + `<p>${trendText(weightRate(list), last.kg)}</p>`;
+  const rate = weightRate(list);
+  html += chart(list) + `<p>${trendText(rate, last.kg)}</p>`;
+  if (rate < 0 && db.profile?.goals?.perdere && daysBetween(list[0].date, last.date) < 28) html += `<p class="mute">Nelle prime settimane di dieta una parte del calo è acqua: il ritmo vero si vede più avanti.</p>`;
   const waists = list.filter(p => p.waist);
   if (waists.length > 1) { const d = waists[waists.length - 1].waist - waists[0].waist; html += `<p class="mute">Girovita: ${fmt(waists[waists.length - 1].waist)} cm (${d > 0 ? "+" : ""}${fmt(d)} cm dalla prima misura).</p>`; }
   if (db.profile && Math.abs(last.kg - db.profile.weight) >= 1) html += `<button class="wide" data-act="use-weight">Aggiorna la scheda a ${last.kg} kg</button>`;
@@ -149,7 +151,7 @@ function weightCard() {
 let aiKcal = null;
 async function weightAdvice() {
   const p = db.profile, list = weightsSorted().slice(-30);
-  const logged = Object.keys(db.days).sort().filter(d => d >= addDays(today(), -14) && d < today() && db.days[d].entries.length);
+  const logged = Object.keys(db.days).sort().filter(d => d >= addDays(today(), -14) && d < today() && db.days[d].entries.length && !looksPartial(d));
   const mean = logged.length ? Math.round(logged.reduce((a, d) => a + sumKcal(db.days[d].entries), 0) / logged.length) : null;
   const t = targetsFor(p, db.overrides);
   const data = await aiCall(db.ai, `Adulto: sesso ${p.sex}, ${p.age} anni, ${p.height} cm, ${p.weight} kg in scheda, obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ")}.
@@ -179,7 +181,7 @@ function computeSuggestions() {
     if (NO_SUGGEST.test(f.name) || NO_SUGGEST_CAT.test(f.cat) && f.name !== "Minestrone" || /carbonara/i.test(f.name) || db.hidden.includes(f.name) || !f.per100[0] && f.per100[0] !== 0) continue;
     const grams = Math.round(Math.min(f.portion, f.per100[0] > 0 ? left / f.per100[0] * 100 : f.portion) / 5) * 5;
     if (grams < f.portion * 0.5) continue;
-    const got = k => (f.per100[IDX[k]] || 0) * grams / 100;
+    const got = k => (valueOf(f, k) || 0) * grams / 100;
     let score = gaps.reduce((a, n) => a + Math.min(got(n.k) / t[n.k], n.gap) * (n.k === "prot" ? 2.5 : n.w), 0);
     // penalità per ciò che è già vicino o oltre il limite
     for (const k of ["sat", "na", "zuc"]) score -= Math.max(0, got(k) - Math.max(0, t[k] - sum[k])) / t[k] * 2 + got(k) / t[k] * 0.25;
@@ -466,6 +468,13 @@ function fromOff(code, p) {
   const name = [p.product_name_it || p.product_name || "Prodotto " + code, (p.brands || "").split(",")[0]].filter(Boolean).join(" · ").slice(0, 60);
   return { name, code, per100: toVector(obj), portion: Math.round(Number(p.serving_quantity)) || 100, src: "off" };
 }
+// i database compilati dagli utenti hanno errori: le calorie devono tornare coi macro
+function implausible(v) {
+  const g = k => v[IDX[k]];
+  if (["kcal", "prot", "carb", "fat"].some(k => g(k) == null)) return false;
+  const calc = g("prot") * 4 + g("carb") * 4 + g("fat") * 9 + (g("fib") || 0) * 2;
+  return Math.abs(calc - g("kcal")) > Math.max(40, g("kcal") * 0.25);
+}
 let lookupId = 0, retryCode = "";
 // riprova se il server è in difficoltà (errori 5xx o nessuna risposta); un prodotto mancante (404) non è un errore
 async function fetchProduct(url, wanted) {
@@ -500,6 +509,7 @@ async function lookup(code) {
     if (found.per100[0] == null) return notFound(code, "Il prodotto c'è, ma senza valori nutrizionali.");
     const v = k => found.per100[IDX[k]] == null ? "?" : fmt(found.per100[IDX[k]]);
     bcMsg(`<div class="item">${picture ? `<img class="pimg" src="${esc(picture)}" alt="Foto della confezione">` : ""}<b>${esc(found.name)}</b><p>Per 100 g: ${v("kcal")} kcal, proteine ${v("prot")} g, carboidrati ${v("carb")} g, grassi ${v("fat")} g</p>
+    ${implausible(found.per100) ? `<p class="warn">Calorie e macro di questa scheda non tornano tra loro: confrontali con l'etichetta.</p>` : ""}
     <label>Grammi mangiati<input id="bcg" type="number" inputmode="decimal" value="${found.portion}"></label>${mealSelect(mealNow())}
     <button class="primary wide" data-act="off-add">Aggiungi al diario</button><button class="wide" data-act="off-edit">Controlla o correggi i valori</button></div>`);
   } catch (e) {

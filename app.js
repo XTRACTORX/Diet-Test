@@ -13,8 +13,23 @@ const MEALS = ["Colazione", "Pranzo", "Cena", "Spuntino"];
 const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], ai: { provider: "gemini", key: "", model: "", base: "" } };
 let db = load();
 function load() {
-  try { return { ...structuredClone(DEFAULT), ...JSON.parse(localStorage.getItem("dieta") || "{}") }; }
-  catch { return structuredClone(DEFAULT); }
+  try {
+    const raw = localStorage.getItem("dieta"), data = { ...structuredClone(DEFAULT), ...JSON.parse(raw || "{}") };
+    if (raw && !data.fix19) try { localStorage.setItem("dieta-prima-1.9", raw); } catch { /* memoria piena: si prosegue senza copia */ }
+    return migrate(data, !!raw);
+  } catch { return structuredClone(DEFAULT); }
+}
+// versione 1.9: corregge i valori del catalogo anche nei cibi già registrati
+function migrate(data, used) {
+  if (data.fix19) return data;
+  const mine = new Set((data.custom || []).map(c => c.name)), now = new Map(FOODS.map(f => [f[0], f[4]]));
+  const update = x => { if (["u", "r", "m"].includes(x.src) && now.has(x.name) && !mine.has(x.name)) x.per100 = now.get(x.name).slice(); };
+  Object.values(data.days || {}).forEach(d => d.entries.forEach(update));
+  (data.meals || []).forEach(m => m.items.forEach(update));
+  delete data.overrides?.zuc; // ora indica gli zuccheri liberi: il vecchio limite non vale più
+  data.fix19 = true;
+  data.news = used && !!data.profile;
+  return data;
 }
 function save() {
   try { localStorage.setItem("dieta", JSON.stringify(db)); }
@@ -79,7 +94,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "1.8";
+const VERSION = "1.9";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";
@@ -122,7 +137,8 @@ function nutrientList(rows) {
     const tag = r.status === "ok" ? `${LEVELS[r.level]}${r.hint ? " · " + r.hint : ""}`
       : r.status === "incompleto" ? "dati incompleti" : "in corso";
     const goal = r.type === "max" ? "max " : r.type === "min" ? "min " : "";
-    html += `<div class="nut"><div class="nut-top"><span>${r.n} <span class="mute">${fmt(r.amount)} / ${goal}${fmt(r.target)} ${r.u}</span></span><span class="tag ${lv}">${tag}</span></div><div class="bar"><i class="${lv}" style="width:${Math.min(100, r.ratio * 100)}%"></i></div></div>`;
+    const aim = r.lo != null ? `${fmt(r.lo)}–${fmt(r.hi)}` : goal + fmt(r.target);
+    html += `<div class="nut"><div class="nut-top"><span>${r.n} <span class="mute">${fmt(r.amount)} / ${aim} ${r.u}</span></span><span class="tag ${lv}">${tag}</span></div><div class="bar"><i class="${lv}" style="width:${Math.min(100, r.ratio * 100)}%"></i></div></div>`;
   }
   return html;
 }
@@ -148,7 +164,8 @@ function heroCard(date) {
 
 function viewDay() {
   const d = day(current);
-  let html = `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
+  const news = db.news ? `<div class="card"><h2>Calcoli corretti (1.9)</h2><p class="mute">Ho rivisto formule e catalogo: alcuni valori e voti sono cambiati, anche nei giorni passati. ${db.profile?.bf && !db.profile.bfMeasured ? "Le calorie ora non usano la massa grassa stimata: se l'hai misurata, spuntalo nella Scheda. " : ""}${db.overrides.kcal ? "Le calorie che hai scelto a mano restano." : ""}</p><button class="wide" data-act="news-ok">Ho capito</button></div>` : "";
+  let html = news + `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
  ${ready() ? heroCard(current) : ""}
   <button class="primary wide" data-act="add" style="margin:0">+ Aggiungi cibo</button>
   <div class="row quick"><button data-act="copy">Copia un giorno</button>${ready() ? `<button data-act="missing">Cosa mi manca</button>` : ""}</div>`;
@@ -167,28 +184,34 @@ function viewDay() {
   if (!d.entries.length) html += `<div class="mascot" aria-hidden="true"></div><p class="mute">Aggiungi quello che mangi per vedere i voti.</p>`;
   else if (r.open) html += `<p class="mute">Giornata in corso: segnalo solo ciò che è già troppo.</p><button class="wide" data-act="done">Ho finito di mangiare per oggi</button>`;
   else if (current === today()) html += `<button class="wide small" data-act="done">Riapri la giornata</button>`;
-  return html + (d.entries.length ? nutrientList(r.rows) : "") + `</div>`;
+  return html + (d.entries.length ? nutrientList(r.rows) + DAY_NOTE : "") + `</div>`;
 }
 
+const DAY_NOTE = `<p class="mute">Vitamine e minerali contano come media di più giorni: un giorno basso non è un problema. Nel sodio conta anche il sale che aggiungi: registralo alla voce «Sale».</p>`;
 function viewWeek() {
   return weightCard() + weekVotes();
 }
 function weekVotes() {
   if (!ready()) return needProfile();
   const dates = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
-  const used = dates.filter(x => day(x).entries.length && (x < today() || day(x).done));
+  const logged = dates.filter(x => day(x).entries.length && (x < today() || day(x).done));
+  const used = logged.filter(x => !looksPartial(x)), skipped = logged.length - used.length;
+  const skipNote = skipped ? `<p class="mute">${skipped === 1 ? "Un giorno escluso" : skipped + " giorni esclusi"} dalla media perché sembra${skipped === 1 ? "" : "no"} registrat${skipped === 1 ? "o" : "i"} a metà. Se hai davvero mangiato così poco, è troppo poco.</p>` : "";
   let html = `<div class="card"><div class="week">` + dates.map(x => {
     const v = day(x).entries.length ? dayResult(x).verdict : null;
     return `<button data-act="open-day" data-date="${x}" aria-label="${nice(x)}: ${v ? LEVELS[v.level] : "senza voto"}">${new Date(x + "T12:00").toLocaleDateString("it-IT", { weekday: "narrow" })} ${+x.slice(8)}<b class="${v ? "L" + v.level : ""}"></b></button>`;
   }).join("") + `</div></div>`;
-  if (!used.length) return html + `<div class="card mute">Ancora nessuna giornata completa negli ultimi 7 giorni. Oggi conta dopo "Ho finito di mangiare".</div>`;
+  if (!used.length) return html + `<div class="card mute">Ancora nessuna giornata completa negli ultimi 7 giorni. Oggi conta dopo "Ho finito di mangiare".${skipNote}</div>`;
   // media giornaliera: somma le giornate usate e divide
   const all = totals(used.flatMap(x => day(x).entries));
   for (const k in all.sum) all.sum[k] /= used.length;
   const rows = evaluate(all, targetsFor(db.profile, db.overrides), db.profile.show, false);
   const v = overall(rows, all.sum.kcal, energy(db.profile).bmr);
-  return html + `<div class="card"><h2>Media degli ultimi 7 giorni</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${nutrientList(rows)}</div>`;
+  return html + `<div class="card"><h2>Media degli ultimi 7 giorni</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${skipNote}${nutrientList(rows)}</div>`;
 }
+
+// sotto metà del metabolismo a riposo la giornata è quasi certamente registrata a metà
+const looksPartial = date => totals(day(date).entries).sum.kcal < energy(db.profile).bmr * 0.5;
 
 // ---------- aggiunta cibi ----------
 let pending = null; // cibo scelto nella finestra
@@ -319,6 +342,8 @@ function viewProfile() {
   <label>Sesso<select id="sex">${opt("", "Scegli", p.sex || "")}${opt("m", "Uomo", p.sex)}${opt("f", "Donna", p.sex)}</select></label>
   ${inp("age", "Età (18+)", p.age, "numeric")}${inp("weight", "Peso (kg)", p.weight)}${inp("height", "Altezza (cm)", p.height)}${inp("bf", "Massa grassa % (facoltativa)", p.bf)}
   <label>Attività<select id="activity">${[[1.2, "Sedentaria"], [1.375, "Leggera (1-3 allenamenti)"], [1.55, "Moderata (3-5)"], [1.725, "Alta (6-7)"], [1.9, "Molto alta"]].map(([v, t]) => opt(v, t, p.activity)).join("")}</select></label></div>
+  <label class="check"><input type="checkbox" id="bfm" ${p.bfMeasured ? "checked" : ""}>Massa grassa misurata con uno strumento</label>
+  <p class="mute">Solo così la uso per le calorie (Katch-McArdle). Una percentuale a occhio sbaglia troppo: senza spunta uso Mifflin-St Jeor.</p>
   <h3>Obiettivi</h3>${[["sano", "Mangiare sano"], ["perdere", "Perdere peso"], ["mantenere", "Mantenere il peso"], ["massa", "Mettere massa"]].map(([k, t]) => `<label class="check"><input type="checkbox" data-goal="${k}" ${p.goals?.[k] ? "checked" : ""}>${t}</label>`).join("")}
   <h3>Cosa valutare</h3>${Object.entries(GROUPS).map(([k, t]) => `<label class="check"><input type="checkbox" data-show="${k}" ${p.show?.[k] === false ? "" : "checked"}>${t}</label>`).join("")}
   <button class="primary wide" data-act="save-profile">Salva e calcola</button></div>`;
@@ -326,7 +351,8 @@ function viewProfile() {
   const t = targetsFor(p, db.overrides), e = energy(p);
   return html + `<div class="card"><h2>Fabbisogno al giorno</h2>
   <p class="mute">A riposo ${Math.round(e.bmr)} kcal, con la tua attività ${Math.round(e.tdee)} kcal. ${e.note}</p>
-  <p class="mute">Sono stime per adulti sani (riferimenti EFSA), non valide in gravidanza o allattamento. Con patologie o terapie, chiedi a un medico o dietista. Puoi modificare ogni numero.</p>
+  <p class="mute">Gli zuccheri liberi sono quelli aggiunti e dei succhi: frutta, verdura e latte non contano.</p>
+  <p class="mute">Sono stime per adulti sani (riferimenti EFSA e OMS), non valide in gravidanza o allattamento. Con patologie o terapie, chiedi a un medico o dietista. Puoi modificare ogni numero.</p>
   <label>Note per l'IA (facoltative)<input id="notes" placeholder="es. vegetariano, corro 3 volte a settimana"></label>
   <button class="wide" data-act="ai-targets">✨ Fai proporre all'IA</button><div id="ai-out"></div>
   <div class="grid">${NUTRIENTS.map(n => `<label>${n.n} (${n.u})${db.overrides[n.k] != null ? " ✎" : ""}<input data-t="${n.k}" type="number" inputmode="decimal" step="any" value="${t[n.k]}"></label>`).join("")}</div>
@@ -337,7 +363,7 @@ function readProfile() {
   const goals = {}, show = {};
   document.querySelectorAll("[data-goal]").forEach(c => goals[c.dataset.goal] = c.checked);
   document.querySelectorAll("[data-show]").forEach(c => show[c.dataset.show] = c.checked);
-  return { sex: $("#sex").value, age: num($("#age").value), weight: num($("#weight").value), height: num($("#height").value), bf: num($("#bf").value), activity: num($("#activity").value), goals, show };
+  return { sex: $("#sex").value, age: num($("#age").value), weight: num($("#weight").value), height: num($("#height").value), bf: num($("#bf").value), bfMeasured: $("#bfm").checked, activity: num($("#activity").value), goals, show };
 }
 let aiTargets = null;
 async function proposeTargets() {
@@ -400,7 +426,7 @@ async function importData(file) {
     if (!(data.weights || []).every(w => /^\d{4}-\d\d-\d\d$/.test(w.date) && typeof w.kg === "number" && (w.waist === undefined || typeof w.waist === "number"))) throw 0;
     if (!(data.hidden || []).every(h => typeof h === "string")) throw 0;
     if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
-    db = { ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved, bridge: db.bridge };
+    db = migrate({ ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved, bridge: db.bridge }, true);
     save(); applyTheme(); render(); toast("Backup importato.");
   } catch { toast("Questo file non è un backup valido."); }
 }
@@ -408,6 +434,7 @@ async function importData(file) {
 // ---------- eventi ----------
 const actions = {
   close: closeDialog,
+  "news-ok": () => { db.news = false; save(); render(); },
   go: el => { tab = el.dataset.tab; render(); },
   shift: el => { current = addDays(current, +el.dataset.n); render(); },
   today: () => { current = today(); render(); },
