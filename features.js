@@ -1,7 +1,7 @@
 // Pasti veloci, peso, codice a barre, "cosa mi manca".
 const kcalOf = x => x.per100[0] == null ? "?" : Math.round(x.per100[0] * x.grams / 100);
 const sumKcal = items => Math.round(items.reduce((a, x) => a + (x.per100[0] || 0) * x.grams / 100, 0));
-const copyItem = x => ({ name: x.name, grams: x.grams, per100: x.per100.slice(), src: x.src });
+const copyItem = x => ({ name: x.name, grams: x.grams, per100: x.per100.slice(), src: x.src, grp: x.grp });
 
 // ===================== RECENTI =====================
 function recentFoods() {
@@ -63,7 +63,7 @@ async function itemsFromText(text) {
   return (Array.isArray(data.alimenti) ? data.alimenti : []).slice(0, 20).map(a => {
     const match = a.catalogo && all.find(f => f.name === a.catalogo);
     return { name: match ? match.name : String(a.nome || "Alimento").slice(0, 60), grams: Math.round(Math.min(Math.max(Number(a.grammi) || 100, 1), 3000)),
-      per100: (match ? match.per100 : toVector(a.per100)).slice(), src: match ? match.src : "ia" };
+      per100: (match ? match.per100 : toVector(a.per100)).slice(), src: match ? match.src : "ia", grp: match ? match.grp : AI_GROUPS[a.gruppo] && groupFor(AI_GROUPS[a.gruppo]) };
   }).filter(x => x.per100[0] != null);
 }
 
@@ -459,6 +459,7 @@ const OFF = { kcal: ["energy-kcal", 1], prot: ["proteins", 1], carb: ["carbohydr
 function fromOff(code, p) {
   const n = p.nutriments || {};
   const value = k => {
+    if (!OFF[k]) return null; // l'acqua non è in etichetta: la stima valueOf
     const [key, mult] = OFF[k], raw = n[key + "_100g"];
     if (raw === undefined || raw === "") return null;
     return +(Number(raw) * mult).toFixed(3);
@@ -535,7 +536,7 @@ async function readLabel(file) {
 Rispondi SOLO con JSON: {"nome":"nome del prodotto se leggibile, altrimenti null","per100":{${NKEYS.map(k => `"${k}":null`).join(",")}}}`, image);
   const vec = toVector(data.per100);
   if (vec[0] == null) throw new Error("Non riesco a leggere le calorie: rifai la foto più nitida.");
-  NKEYS.forEach((k, i) => { const f = $(`[data-k="${k}"]`); if (f && vec[i] != null) f.value = vec[i]; });
+  if ($("#fname")) setFields(vec);
   if (data.nome && $("#fname") && !$("#fname").value) $("#fname").value = String(data.nome).slice(0, 60);
   if ($("#ai-out")) $("#ai-out").innerHTML = `<p class="mute">Valori letti dall'etichetta: controllali prima di salvare.</p>`;
 }
@@ -543,11 +544,11 @@ Rispondi SOLO con JSON: {"nome":"nome del prodotto se leggibile, altrimenti null
 // ===================== AZIONI =====================
 Object.assign(actions, {
   "add-list": el => showAddList(el.dataset.list),
-  "pick-recent": el => { const e = recents[+el.dataset.i]; dialogGrams({ name: e.name, per100: e.per100, src: e.src, portion: catalog().find(f => f.name === e.name)?.portion || e.grams }, null, e.grams); },
+  "pick-recent": el => { const e = recents[+el.dataset.i]; dialogGrams({ name: e.name, per100: e.per100, src: e.src, grp: e.grp, portion: catalog().find(f => f.name === e.name)?.portion || e.grams }, null, e.grams); },
   "use-meal": el => dialogUseMeal(+el.dataset.i),
   "add-meal": el => {
     const m = db.meals[+el.dataset.i], k = num($("#mult").value) || 1, meal = $("#meal").value;
-    m.items.forEach(x => addEntry(meal, x.name, Math.round(x.grams * k), x.per100.slice(), x.src));
+    m.items.forEach(x => addEntry(meal, x.name, Math.round(x.grams * k), x.per100.slice(), x.src, x.grp));
     save(); closeDialog(); tab = "day"; render(); toast(`${m.name} aggiunto.`);
   },
   "new-meal": () => { draft = { index: null, name: "", items: [] }; dialogEditMeal(); },
@@ -557,7 +558,7 @@ Object.assign(actions, {
     const items = day(current).entries.filter(e => e.meal === el.dataset.meal).map(copyItem);
     draft = { index: null, name: `${el.dataset.meal} tipo`, items }; dialogEditMeal();
   },
-  "meal-pick": el => { syncDraft(); const f = mealResults[+el.dataset.i]; draft.items.push({ name: f.name, grams: f.portion, per100: f.per100.slice(), src: f.src }); dialogEditMeal(); },
+  "meal-pick": el => { syncDraft(); const f = mealResults[+el.dataset.i]; draft.items.push({ name: f.name, grams: f.portion, per100: f.per100.slice(), src: f.src, grp: f.grp }); dialogEditMeal(); },
   "rm-item": el => { syncDraft(); draft.items.splice(+el.dataset.i, 1); dialogEditMeal(); },
   "meal-ai": el => runAI(el, async () => {
     const text = $("#mdesc").value.trim();
@@ -578,7 +579,7 @@ Object.assign(actions, {
   copy: () => dialogCopy(),
   "copy-do": () => {
     let n = 0;
-    document.querySelectorAll("[data-copy]:checked").forEach(c => { const e = copyList[+c.dataset.copy]; addEntry(e.meal, e.name, e.grams, e.per100.slice(), e.src); n++; });
+    document.querySelectorAll("[data-copy]:checked").forEach(c => { const e = copyList[+c.dataset.copy]; addEntry(e.meal, e.name, e.grams, e.per100.slice(), e.src, e.grp); n++; });
     if (!n) return toast("Nessun cibo selezionato.");
     save(); closeDialog(); render(); toast(`Copiati ${n} alimenti.`);
   },
@@ -642,3 +643,146 @@ document.addEventListener("change", ev => {
   }
 });
 $("#dlg").addEventListener("close", stopScan);
+
+// ===================== DA DOVE VIENE =====================
+function dialogSource(k, scope) {
+  const n = NUTRIENTS.find(x => x.k === k);
+  const dates = scope === "week" ? weekUsed().used : [current], days = dates.length || 1;
+  const byName = new Map(), unknown = new Set();
+  for (const e of dates.flatMap(d => day(d).entries)) {
+    const v = valueOf(e, k);
+    if (v == null) unknown.add(e.name);
+    else byName.set(e.name, (byName.get(e.name) || 0) + v * e.grams / 100 / days);
+  }
+  const all = [...byName].filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  const total = all.reduce((a, x) => a + x[1], 0);
+  const list = all.filter(x => x[1] >= total * 0.005); // le tracce non aiutano a capire
+  const amount = v => `${fmt(v * (n.scale || 1))} ${n.u}`;
+  openDialog(`<h2>${n.n}: da dove viene</h2>
+  <p class="mute">${scope === "week" ? `Media al giorno su ${days} ${days === 1 ? "giorno" : "giorni"}` : nice(current)}: ${amount(total)}.</p>
+  ${list.slice(0, 12).map(([name, v]) => `<div class="nut"><div class="nut-top"><span>${esc(name)}</span><span class="mute">${amount(v)} (${Math.round(v / total * 100)}%)</span></div><div class="bar"><i style="width:${v / total * 100}%"></i></div></div>`).join("") || `<p>Nessuno dei cibi registrati ne contiene.</p>`}
+  ${list.length > 12 ? `<p class="mute">Altri ${list.length - 12} cibi ne danno quantità minori.</p>` : ""}
+  ${unknown.size ? `<p class="mute">Senza questo dato: ${[...unknown].slice(0, 8).map(esc).join(", ")}${unknown.size > 8 ? " e altri" : ""}.</p>` : ""}
+  ${k === "zuc" ? `<p class="mute">Frutta intera, verdura e latte o yogurt bianco non contano.</p>` : ""}`);
+}
+
+// ===================== GRUPPI NELLA SETTIMANA =====================
+function groupsCard() {
+  if (!ready() || db.profile.show?.alimenti === false) return "";
+  const dates = lastWeek().filter(x => day(x).entries.length);
+  if (!dates.length) return "";
+  const rows = weekly(dates.flatMap(x => day(x).entries), dates.length);
+  return `<div class="card"><h2>Alimenti della settimana</h2><p class="mute">Porzioni negli ultimi 7 giorni, su ${dates.length} ${dates.length === 1 ? "registrato" : "registrati"}.</p>` + rows.map(r => {
+    const lv = r.early ? "" : `L${r.level}`;
+    const tag = r.early ? "presto per dirlo" : LEVELS[r.level];
+    const count = fmt(r.count);
+    return `<div class="nut"><div class="nut-top"><span>${r.n} <span class="mute">${count} / ${r.type === "min" ? "min" : "max"} ${r.goal}</span></span><span class="tag ${lv}">${tag}</span></div><div class="bar"><i class="${lv}" style="width:${Math.min(100, r.count / r.goal * 100)}%"></i></div></div>`;
+  }).join("") + `<p class="mute">Una porzione: 150 g di legumi cotti (50 g secchi) o di pesce, 100 g di carne rossa, 50 g di salumi. Sono indicazioni alimentari diffuse in Italia (SINU, CREA), non cambiano il voto del giorno.</p></div>`;
+}
+
+// ===================== ACQUA =====================
+const liters = ml => (ml / 1000).toFixed(1).replace(".", ",") + " l";
+function waterCard(date) {
+  const d = day(date), food = Math.round(totals(d.entries).sum.water), drunk = d.water || 0;
+  if (!db.waterOn) return d.entries.length ? `<p class="mute water-line">Acqua in cibi e bevande del diario: circa ${liters(food)}.</p>` : "";
+  const goal = waterGoal(db.profile), all = food + drunk;
+  return `<div class="card"><h2>Acqua</h2>
+  <div class="nut"><div class="nut-top"><span>${liters(all)} <span class="mute">su ${liters(goal)}</span></span><span class="mute">bevuta ${liters(drunk)}, dai cibi ${liters(food)}</span></div><div class="bar"><i style="width:${Math.min(100, all / goal * 100)}%;--c:#3b92d6;background:#3b92d6"></i></div></div>
+  <div class="row"><button data-act="water" data-ml="200">+ Bicchiere</button><button data-act="water" data-ml="500">+ 500 ml</button><button class="fix" data-act="water" data-ml="-200" aria-label="Togli un bicchiere" ${drunk ? "" : "disabled"}>−</button></div>
+  <p class="mute">Il riferimento EFSA conta tutta l'acqua, cibi compresi. Un bicchiere: 200 ml. Se l'acqua è già nel diario, non segnarla di nuovo qui.</p></div>`;
+}
+
+// ===================== PROMEMORIA BACKUP =====================
+function backupCard() {
+  const used = Object.values(db.days).filter(d => d.entries.length).length;
+  if (used < 5 || db.backupSnooze > today() || db.lastBackup && daysBetween(db.lastBackup, today()) <= 14) return "";
+  return `<div class="card"><h2>Fai una copia dei dati</h2><p class="mute">Stanno solo su questo telefono. ${db.lastBackup ? `L'ultima esportazione è di ${daysBetween(db.lastBackup, today())} giorni fa.` : "Non li hai ancora esportati."}</p>
+  <div class="row"><button class="primary" data-act="export">Esporta</button><button data-act="backup-later">Più tardi</button></div></div>`;
+}
+
+// ===================== RICETTE =====================
+let recipe = null; // ricetta che si sta creando o modificando
+const rawWeight = items => items.reduce((a, x) => a + x.grams, 0);
+// valori per 100 g di piatto cotto
+function recipeFood(items, cooked) {
+  const raw = rawWeight(items), total = cooked || raw;
+  const energyOf = x => Math.max((x.per100[IDX.kcal] || 0) * x.grams / 100, 1);
+  const all = items.reduce((a, x) => a + energyOf(x), 0);
+  const per100 = NKEYS.map((k, i) => {
+    let sum = 0, missing = 0;
+    for (const x of items) {
+      const v = k === "zuc" || k === "water" ? valueOf(x, k) : x.per100[i];
+      if (v == null) missing += energyOf(x); else sum += v * x.grams / 100;
+    }
+    if (missing / all > 0.15) return null;
+    // in cottura il peso cambia per l'acqua che evapora o viene assorbita
+    if (k === "water") return +Math.min(100, Math.max(0, sum + total - raw) * 100 / total).toFixed(1);
+    return +(sum * 100 / total).toFixed(3);
+  });
+  const grp = {};
+  for (const x of items) for (const [k, v] of Object.entries(groupOf(x))) grp[k] = (grp[k] || 0) + v * x.grams / total;
+  return { per100, grp };
+}
+function dialogRecipe(existing) {
+  if (existing !== undefined) recipe = existing
+    ? { old: existing, name: existing.name, items: existing.recipe.items.map(copyItem), cooked: existing.recipe.cooked, portions: existing.recipe.portions }
+    : { old: null, name: "", items: [], cooked: null, portions: null };
+  openDialog(`<h2>${recipe.old ? "Modifica ricetta" : "Nuova ricetta"}</h2>
+  <label>Nome<input id="rname" value="${esc(recipe.name)}" placeholder="es. Ragù di casa"></label>
+  <h3>Ingredienti (peso a crudo)</h3>
+  ${recipe.items.map((x, i) => `<div class="row item-row"><span>${esc(x.name)}</span><input class="fix grams" type="number" inputmode="decimal" min="1" data-rg="${i}" value="${x.grams}" aria-label="Grammi di ${esc(x.name)}"><button class="fix small" data-act="recipe-rm" data-i="${i}" aria-label="Togli ${esc(x.name)}">✕</button></div>`).join("") || `<p class="mute">Aggiungi tutto quello che ci va, olio e sale compresi.</p>`}
+  <label>Aggiungi un ingrediente<input id="rq" type="search" autocomplete="off" placeholder="cerca nel catalogo e nei tuoi cibi"></label>
+  <ul class="list" id="rresults"></ul>
+  <label>Oppure elencali all'IA<textarea id="rdesc" rows="2" placeholder="es. 400 g di macinato, 700 g di passata, 30 g di olio"></textarea></label>
+  <button class="wide" data-act="recipe-ai">✨ Aggiungi con l'IA</button><div id="ai-out"></div>
+  <label>Peso del piatto cotto in grammi (facoltativo)<input id="rcooked" type="number" inputmode="decimal" min="1" value="${recipe.cooked ?? ""}" placeholder="pesalo senza la pentola"></label>
+  <p class="mute">Se lo lasci vuoto uso la somma degli ingredienti: per risotti, sughi ristretti e arrosti i valori per 100 g cambiano parecchio.</p>
+  <label>Quante porzioni ne vengono (facoltativo)<input id="rport" type="number" inputmode="numeric" min="1" value="${recipe.portions ?? ""}"></label>
+  <button class="primary wide" data-act="recipe-save">Salva la ricetta</button>
+  ${recipe.old ? `<button class="wide" data-act="recipe-log">Registra una porzione</button><button class="wide" data-act="recipe-del">Elimina</button><p class="mute">Modificare la ricetta non cambia i giorni già registrati.</p>` : ""}`);
+}
+let recipeResults = [];
+function searchForRecipe(q) {
+  recipeResults = q ? search(q).filter(f => f.name !== recipe.old?.name).slice(0, 8) : [];
+  $("#rresults").innerHTML = recipeResults.map((f, i) => `<li data-act="recipe-pick" data-i="${i}"><span>${esc(f.name)}</span><span class="mute">+ ${f.portion} g</span></li>`).join("");
+}
+function syncRecipe() {
+  recipe.name = $("#rname").value;
+  recipe.cooked = num($("#rcooked").value) > 0 ? Math.min(num($("#rcooked").value), 50000) : null;
+  recipe.portions = num($("#rport").value) >= 1 ? Math.min(num($("#rport").value), 100) : null;
+  document.querySelectorAll("[data-rg]").forEach(i => { const g = num(i.value); if (g > 0) recipe.items[+i.dataset.rg].grams = Math.min(g, 20000); });
+}
+
+Object.assign(actions, {
+  source: el => dialogSource(el.dataset.nut, el.dataset.scope),
+  water: el => { const d = editDay(current); d.water = Math.min(Math.max((d.water || 0) + +el.dataset.ml, 0), 10000); save(); render(); },
+  "backup-later": () => { db.backupSnooze = addDays(today(), 7); save(); render(); },
+  "new-recipe": () => dialogRecipe(null),
+  "edit-recipe": el => dialogRecipe(db.custom.find(c => c.name === el.dataset.name)),
+  "recipe-pick": el => { syncRecipe(); const f = recipeResults[+el.dataset.i]; recipe.items.push({ name: f.name, grams: f.portion, per100: f.per100.slice(), src: f.src, grp: f.grp }); dialogRecipe(); },
+  "recipe-rm": el => { syncRecipe(); recipe.items.splice(+el.dataset.i, 1); dialogRecipe(); },
+  "recipe-ai": el => runAI(el, async () => {
+    const text = $("#rdesc").value.trim();
+    if (!text) throw new Error("Scrivi prima gli ingredienti.");
+    const items = await itemsFromText(text);
+    if (!items.length) throw new Error("Non ho riconosciuto alimenti.");
+    if (!$("#rname")) return;
+    syncRecipe(); recipe.items.push(...items); dialogRecipe();
+  }),
+  "recipe-save": () => {
+    syncRecipe();
+    const name = recipe.name.trim().slice(0, 60);
+    if (!name || !recipe.items.length) return toast("Servono un nome e almeno un ingrediente.");
+    if (catalog().some(f => f.name === name && f.name !== recipe.old?.name)) return toast("Esiste già un cibo con questo nome.");
+    const { per100, grp } = recipeFood(recipe.items, recipe.cooked);
+    if (per100[0] == null) return toast("Mancano le calorie di troppi ingredienti.");
+    const total = recipe.cooked || rawWeight(recipe.items);
+    const portion = Math.round(recipe.portions ? total / recipe.portions : Math.min(total, 250));
+    const food = { name, per100, grp, portion, src: recipe.items.some(x => x.src === "ia") ? "ia" : "ric", recipe: { items: recipe.items, cooked: recipe.cooked, portions: recipe.portions } };
+    if (recipe.old) Object.assign(recipe.old, food); else db.custom.unshift(food);
+    save(); closeDialog(); render(); toast("Ricetta salvata.");
+  },
+  "recipe-log": () => { const c = recipe.old; dialogGrams(catalog().find(f => f.name === c.name)); },
+  "recipe-del": () => { if (!confirm("Eliminare questa ricetta?")) return; db.custom = db.custom.filter(c => c !== recipe.old); save(); closeDialog(); render(); },
+});
+document.addEventListener("input", ev => { if (ev.target.id === "rq") searchForRecipe(ev.target.value); });

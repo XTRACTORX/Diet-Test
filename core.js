@@ -12,7 +12,8 @@ const NUTRIENTS = [
   { k: "fib", n: "Fibre", u: "g", g: "limiti", type: "min", w: 2 },
   { k: "zuc", n: "Zuccheri liberi (stima)", u: "g", g: "limiti", type: "max", w: 1.5 },
   { k: "sat", n: "Grassi saturi", u: "g", g: "limiti", type: "max", w: 2 },
-  { k: "na", n: "Sodio", u: "mg", g: "limiti", type: "max", w: 2 },
+  // si salva il sodio in mg, si mostra il sale in grammi come sulle etichette europee (sale = sodio x 2,5)
+  { k: "na", n: "Sale", u: "g", g: "limiti", type: "max", w: 2, scale: 0.0025 },
   { k: "k", n: "Potassio", u: "mg", g: "minerali", type: "min", w: 1 },
   { k: "ca", n: "Calcio", u: "mg", g: "minerali", type: "min", w: 1, ul: 2500 },
   { k: "fe", n: "Ferro", u: "mg", g: "minerali", type: "min", w: 1, ul: 40 },
@@ -30,9 +31,13 @@ const NUTRIENTS = [
   { k: "b6", n: "Vitamina B6", u: "mg", g: "vitamine", type: "min", w: 0.5, ul: 12 },
   { k: "fol", n: "Folati", u: "µg", g: "vitamine", type: "min", w: 1 },
   { k: "b12", n: "Vitamina B12", u: "µg", g: "vitamine", type: "min", w: 1 },
+  { k: "fv", n: "Frutta e verdura", u: "g", g: "alimenti", type: "min", w: 2 },
 ];
+const scaleOf = k => NUTRIENTS.find(n => n.k === k)?.scale || 1;
+const toShown = (k, v) => +(v * scaleOf(k)).toFixed(3);
+const fromShown = (k, v) => +(v / scaleOf(k)).toFixed(3);
 
-const GROUPS = { kcal: "Calorie", macro: "Macronutrienti", limiti: "Fibre, zuccheri, saturi, sale", minerali: "Sali minerali", vitamine: "Vitamine" };
+const GROUPS = { kcal: "Calorie", macro: "Macronutrienti", limiti: "Fibre, zuccheri, saturi, sale", minerali: "Sali minerali", vitamine: "Vitamine", alimenti: "Gruppi di alimenti" };
 const LEVELS = { 4: "Sana", 3: "Abbastanza sana", 2: "Mediocre", 1: "Scarsa" };
 
 // Gli zuccheri di frutta intera, verdura e latte/yogurt bianco non sono "liberi" (OMS): non si contano.
@@ -40,8 +45,66 @@ const DAIRY = ["Latte intero", "Latte parzialmente scremato", "Yogurt bianco int
 const INTRINSIC = new Set((typeof FOODS === "undefined" ? [] : FOODS)
   .filter(f => f[1] === "Verdura" || f[1] === "Frutta e frutta secca" || DAIRY.includes(f[0])).map(f => f[0]));
 
+// ---------- gruppi di alimenti ----------
+// per 100 g di cibo: fv = quota che è frutta o verdura; leg, fish, red, proc = numero di porzioni
+const GROUP_PORTION = { leg: 150, fish: 150, red: 100, proc: 50 };
+const GROUP_CHOICES = { "": "Nessuno di questi", fv: "Frutta o verdura", leg: "Legumi cotti o in scatola", legs: "Legumi secchi", fish: "Pesce", red: "Carne rossa", proc: "Salumi e carne lavorata" };
+function groupFor(key) {
+  if (key === "fv") return { fv: 1 };
+  if (key === "legs") return { leg: 2 };
+  return GROUP_PORTION[key] ? { [key]: +(100 / GROUP_PORTION[key]).toFixed(3) } : {};
+}
+function groupKey(grp) {
+  if (grp?.leg >= 1.5) return "legs";
+  return ["fv", "leg", "fish", "red", "proc"].find(k => grp?.[k] >= 0.5) || "";
+}
+// per i cibi fuori catalogo: si riconosce dal nome, e nel dubbio non si conta
+function guessGroup(name) {
+  const s = String(name).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split("·")[0];
+  const has = re => re.test(s);
+  if (has(/succo|nettare|bibita|bevanda|marmellata|confettura|composta|gelato|yogurt|torta|biscott|patatin|chips|gusto|brodo|^olio/)) return {};
+  if (has(/pizza|panino|tramezzino|piadina|pasta|risotto|\briso\b|lasagn|sugo|ragu|ravioli|tortell|zuppa|minestr|insalata di/)) return {};
+  if (has(/\b(prosciutto|salame|salamino|mortadella|wurstel|bresaola|speck|pancetta|salsiccia|coppa|guanciale|affettato|culatello|nduja)\b/)) return groupFor("proc");
+  if (has(/\b(lenticchie|ceci|fagioli|fave|piselli|lupini|hummus|edamame|tofu|tempeh)\b/)) return groupFor(has(/secc/) ? "legs" : "leg");
+  if (has(/\b(tonno|salmone|sgombro|sardine|acciughe|alici|merluzzo|nasello|orata|branzino|spigola|trota|pesce|gamber\w*|calamar\w*|polpo|seppi\w*|cozze|vongole)\b/)) return groupFor("fish");
+  if (has(/\b(manzo|maiale|vitello|agnello|bistecca|hamburger|cinghiale|cavallo)\b/)) return has(/pollo|tacchino|vegetal|soia|\bveg/) ? {} : groupFor("red");
+  if (has(/\b(mela|mele|banana|banane|arancia|arance|pera|pere|pesca|pesche|kiwi|fragole|uva|anguria|melone|ananas|ciliegie|albicocche|pomodor\w*|insalata|lattuga|rucola|spinaci|zucchin\w*|melanzan\w*|peperon\w*|carot\w*|broccol\w*|cavol\w*|finocch\w*|cetriol\w*|zucca|fagiolini|bietol\w*|asparagi|funghi|carciof\w*|verdur\w*|macedonia)\b/)) return groupFor("fv");
+  return {};
+}
+const GRP_BY_NAME = new Map((typeof FOODS === "undefined" ? [] : FOODS).map(f => [f[0], f[6] || {}]));
+const groupOf = food => food.grp || GRP_BY_NAME.get(food.name) || guessGroup(food.name);
+
+// frequenze settimanali: min = porzioni da raggiungere, max = da non superare; steps = soglie dei voti 4, 3, 2
+const WEEKLY = [
+  { k: "leg", n: "Legumi", type: "min", goal: 3, steps: [2.7, 1.8, 0.9] },
+  { k: "fish", n: "Pesce", type: "min", goal: 2, steps: [1.8, 1.35, 0.9] },
+  { k: "red", n: "Carne rossa", type: "max", goal: 1, steps: [1.2, 2.2, 3.2] },
+  { k: "proc", n: "Salumi e carne lavorata", type: "max", goal: 1, steps: [1.2, 2.2, 4.2] },
+];
+// entries degli ultimi 7 giorni; days = quanti giorni hanno qualcosa di registrato
+function weekly(entries, days) {
+  return WEEKLY.map(w => {
+    const count = entries.reduce((a, e) => a + (groupOf(e)[w.k] || 0) * e.grams / 100, 0);
+    const i = w.steps.findIndex(x => w.type === "min" ? count >= x : count <= x);
+    const level = i < 0 ? 1 : 4 - i;
+    // con pochi giorni registrati non si può dire che un alimento manchi
+    return { ...w, count, level, early: w.type === "min" && days < 5 && level < 4 };
+  });
+}
+
+// ---------- acqua ----------
+// EFSA, assunzione adeguata di acqua totale (bevande e cibi): 2,5 l uomini, 2 l donne
+const waterGoal = p => p?.sex === "m" ? 2500 : 2000;
+
 // valore per 100 g di un nutriente, come lo si conta nei voti (null = sconosciuto)
 function valueOf(food, k) {
+  if (k === "fv") return (groupOf(food).fv || 0) * 100;
+  if (k === "water" && food.per100[IDX.water] == null) {
+    // stima: ciò che non è macro o sale
+    const [p, c, f] = ["prot", "carb", "fat"].map(x => food.per100[IDX[x]]);
+    if (p == null || c == null || f == null) return null;
+    return Math.max(0, 100 - p - c - f - (food.per100[IDX.fib] || 0) - (food.per100[IDX.na] || 0) / 400);
+  }
   if (k === "zuc" && INTRINSIC.has(food.name)) return 0;
   const v = food.per100[IDX[k]];
   // niacina equivalente (EFSA): il triptofano delle proteine vale circa 1 mg ogni 6 g di proteine
@@ -89,6 +152,7 @@ function computeTargets(p, kcalChosen) {
     vA: m ? 750 : 650, vC: m ? 110 : 95, vD: 15, vE: m ? 13 : 11,
     b1: kcal * 0.004184 * 0.1, b2: 1.6, b3: kcal * 0.004184 * 1.6,
     b6: m ? 1.7 : 1.6, fol: 330, b12: 4,
+    fv: 400, // OMS: almeno 400 g al giorno, patate escluse
   };
   for (const k in t) t[k] = +t[k].toFixed(t[k] < 20 ? 1 : 0);
   return t;
@@ -111,6 +175,7 @@ function sanitizeTargets(proposed, p) {
     if (!isFinite(v) || v <= 0) continue;
     v = Math.min(Math.max(v, base[n.k] * 0.6), base[n.k] * 1.6);
     if (n.ul) v = Math.min(v, n.ul);
+    if (n.k === "fv") v = Math.max(v, 400);
     if (n.k === "kcal") v = Math.max(v, Math.min(e.floor, e.tdee));
     out[n.k] = +v.toFixed(v < 20 ? 1 : 0);
     if (n.k === "kcal") base = computeTargets(p, out.kcal);
@@ -122,17 +187,18 @@ function sanitizeTargets(proposed, p) {
 function totals(entries) {
   const sum = {}, known = {};
   let weightAll = 0;
-  for (const k of NKEYS) { sum[k] = 0; known[k] = 0; }
+  const keys = [...NKEYS, "fv"];
+  for (const k of keys) { sum[k] = 0; known[k] = 0; }
   for (const e of entries) {
     const weight = Math.max((e.per100[IDX.kcal] || 0) * e.grams / 100, 1);
     weightAll += weight;
-    NKEYS.forEach((k, i) => {
+    keys.forEach(k => {
       const v = valueOf(e, k);
       if (v != null) { sum[k] += v * e.grams / 100; known[k] += weight; }
     });
   }
   const coverage = {};
-  for (const k of NKEYS) coverage[k] = weightAll ? known[k] / weightAll : 1;
+  for (const k of keys) coverage[k] = weightAll ? known[k] / weightAll : 1;
   return { sum, coverage };
 }
 
@@ -201,4 +267,4 @@ function overall(rows, amountKcal, bmr) {
   return { level, warning };
 }
 
-if (typeof module !== "undefined") module.exports = { targetsFor, bounds, computeTargets, sanitizeTargets, energy, totals, evaluate, overall, levelFor, NUTRIENTS };
+if (typeof module !== "undefined") module.exports = { targetsFor, bounds, computeTargets, sanitizeTargets, energy, totals, evaluate, overall, levelFor, NUTRIENTS, groupOf, guessGroup, groupFor, groupKey, weekly, valueOf, waterGoal };

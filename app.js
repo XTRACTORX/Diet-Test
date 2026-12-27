@@ -10,25 +10,27 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const MEALS = ["Colazione", "Pranzo", "Cena", "Spuntino"];
 
 // ---------- dati ----------
-const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], ai: { provider: "gemini", key: "", model: "", base: "" } };
+const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], waterOn: false, ai: { provider: "gemini", key: "", model: "", base: "" } };
 let db = load();
 function load() {
   try {
     const raw = localStorage.getItem("dieta"), data = { ...structuredClone(DEFAULT), ...JSON.parse(raw || "{}") };
-    if (raw && !data.fix19) try { localStorage.setItem("dieta-prima-1.9", raw); } catch { /* memoria piena: si prosegue senza copia */ }
+    if (raw && !data.fix20) try { localStorage.setItem("dieta-prima-2.0", raw); } catch { /* memoria piena: si prosegue senza copia */ }
     return migrate(data, !!raw);
   } catch { return structuredClone(DEFAULT); }
 }
-// versione 1.9: corregge i valori del catalogo anche nei cibi già registrati
+// versione 2.0: i valori del catalogo vengono aggiornati anche nei cibi già registrati
 function migrate(data, used) {
-  if (data.fix19) return data;
-  const mine = new Set((data.custom || []).map(c => c.name)), now = new Map(FOODS.map(f => [f[0], f[4]]));
-  const update = x => { if (["u", "r", "m"].includes(x.src) && now.has(x.name) && !mine.has(x.name)) x.per100 = now.get(x.name).slice(); };
-  Object.values(data.days || {}).forEach(d => d.entries.forEach(update));
-  (data.meals || []).forEach(m => m.items.forEach(update));
-  delete data.overrides?.zuc; // ora indica gli zuccheri liberi: il vecchio limite non vale più
-  data.fix19 = true;
-  data.news = used && !!data.profile;
+  if (!data.fix19) delete data.overrides?.zuc; // ora indica gli zuccheri liberi: il vecchio limite non vale più
+  const items = [...Object.values(data.days || {}).flatMap(d => d.entries), ...(data.meals || []).flatMap(m => m.items)];
+  // i dati più vecchi non hanno le colonne aggiunte dopo
+  [...items, ...(data.custom || [])].forEach(x => { while (x.per100.length < NKEYS.length) x.per100.push(null); });
+  if (!data.fix20) {
+    const mine = new Set((data.custom || []).map(c => c.name)), now = new Map(FOODS.map(f => [f[0], f[4]]));
+    items.forEach(x => { if (["u", "r", "m"].includes(x.src) && now.has(x.name) && !mine.has(x.name)) x.per100 = now.get(x.name).slice(); });
+    data.news = used && !!data.profile;
+  }
+  data.fix19 = data.fix20 = true;
   return data;
 }
 function save() {
@@ -38,8 +40,8 @@ function save() {
 const day = date => db.days[date] || { entries: [], done: false };
 function editDay(date) { return db.days[date] ||= { entries: [], done: false }; }
 const catalog = () => [
-  ...db.custom.map(c => ({ name: c.name, cat: "I miei cibi", portion: c.portion || 100, alias: "", per100: c.per100, src: c.src, code: c.code })),
-  ...FOODS.map(f => ({ name: f[0], cat: f[1], portion: f[2], alias: f[3], per100: f[4], src: f[5] })),
+  ...db.custom.map(c => ({ name: c.name, cat: c.recipe ? "Ricette tue" : "I miei cibi", portion: c.portion || 100, alias: "", per100: c.per100, src: c.src, code: c.code, grp: c.grp })),
+  ...FOODS.map(f => ({ name: f[0], cat: f[1], portion: f[2], alias: f[3], per100: f[4], src: f[5], grp: f[6] || {} })),
 ];
 const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 // parole senza accenti e punteggiatura; articoli e preposizioni contano solo se non c'è altro
@@ -94,8 +96,8 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "1.9";
-const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#3fa9ec"], coquette: ["Rosa coquette", "#f7a8c2"] };
+const VERSION = "2.1";
+const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#0a62c4"], coquette: ["Rosa coquette", "#f7a8c2"] };
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";
   document.documentElement.dataset.theme = t;
@@ -103,7 +105,7 @@ function applyTheme() {
   // pesciolini e bolle: esistono solo nel tema Aero, e solo se non spenti
   $("#fx")?.remove();
   if (t === "aero" && db.animations !== false) document.body.insertAdjacentHTML("beforeend",
-    `<div id="fx" aria-hidden="true"><i class="fish"><b></b></i><i class="fish two"><b></b></i>${[1, 2, 3, 4].map(n => `<i class="soap s${n}"></i>`).join("")}</div>`);
+    `<div id="fx" aria-hidden="true"><i class="fish"><b></b></i><i class="fish two"><b></b></i><i class="fish three"><b></b></i>${[1, 2, 3, 4].map(n => `<i class="soap s${n}"></i>`).join("")}</div>`);
 }
 
 // ---------- interfaccia di base ----------
@@ -129,16 +131,17 @@ function render() {
 // ---------- voti ----------
 const ready = () => profileComplete(db.profile);
 const needProfile = () => `<div class="card"><h2>Prima compila la scheda</h2><p>Senza sesso, età, peso e altezza non posso dirti quanto ti serve.</p><button class="primary" data-act="go" data-tab="profile">Compila la scheda</button></div>`;
-function nutrientList(rows) {
-  let html = "", group = "";
+function nutrientList(rows, scope) {
+  let html = `<p class="mute">Tocca una voce per vedere da quali cibi viene.</p>`, group = "";
   for (const r of rows) {
     if (r.g !== group) { group = r.g; html += `<h3>${GROUPS[group]}</h3>`; }
     const lv = r.status === "ok" ? `L${r.level}` : "";
     const tag = r.status === "ok" ? `${LEVELS[r.level]}${r.hint ? " · " + r.hint : ""}`
       : r.status === "incompleto" ? "dati incompleti" : "in corso";
     const goal = r.type === "max" ? "max " : r.type === "min" ? "min " : "";
-    const aim = r.lo != null ? `${fmt(r.lo)}–${fmt(r.hi)}` : goal + fmt(r.target);
-    html += `<div class="nut"><div class="nut-top"><span>${r.n} <span class="mute">${fmt(r.amount)} / ${aim} ${r.u}</span></span><span class="tag ${lv}">${tag}</span></div><div class="bar"><i class="${lv}" style="width:${Math.min(100, r.ratio * 100)}%"></i></div></div>`;
+    const show = v => fmt(v * (r.scale || 1));
+    const aim = r.lo != null ? `${show(r.lo)}–${show(r.hi)}` : goal + show(r.target);
+    html += `<div class="nut" role="button" tabindex="0" data-act="source" data-nut="${r.k}" data-scope="${scope}"><div class="nut-top"><span>${r.n} <span class="mute">${show(r.amount)} / ${aim} ${r.u}</span></span><span class="tag ${lv}">${tag}</span></div><div class="bar"><i class="${lv}" style="width:${Math.min(100, r.ratio * 100)}%"></i></div></div>`;
   }
   return html;
 }
@@ -164,8 +167,8 @@ function heroCard(date) {
 
 function viewDay() {
   const d = day(current);
-  const news = db.news ? `<div class="card"><h2>Calcoli corretti (1.9)</h2><p class="mute">Ho rivisto formule e catalogo: alcuni valori e voti sono cambiati, anche nei giorni passati. ${db.profile?.bf && !db.profile.bfMeasured ? "Le calorie ora non usano la massa grassa stimata: se l'hai misurata, spuntalo nella Scheda. " : ""}${db.overrides.kcal ? "Le calorie che hai scelto a mano restano." : ""}</p><button class="wide" data-act="news-ok">Ho capito</button></div>` : "";
-  let html = news + `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
+  const news = db.news ? `<div class="card"><h2>Novità 2.0</h2><p class="mute">Il catalogo ora usa la tabella europea Ciqual (Francia): alcuni valori e voti sono cambiati, anche nei giorni passati. Al posto del sodio vedi il sale, come in etichetta. In più: gruppi di alimenti, ricette tue e, se la vuoi, l'acqua (in Opzioni). Toccando un nutriente vedi da dove viene.</p><button class="wide" data-act="news-ok">Ho capito</button></div>` : "";
+  let html = news + (current === today() ? backupCard() : "") + `<div class="row" style="margin-bottom:10px"><button class="fix" data-act="shift" data-n="-1" aria-label="Giorno prima">‹</button><button data-act="today">${nice(current)}</button><button class="fix" data-act="shift" data-n="1" aria-label="Giorno dopo" ${current >= today() ? "disabled" : ""}>›</button></div>
  ${ready() ? heroCard(current) : ""}
   <button class="primary wide" data-act="add" style="margin:0">+ Aggiungi cibo</button>
   <div class="row quick"><button data-act="copy">Copia un giorno</button>${ready() ? `<button data-act="missing">Cosa mi manca</button>` : ""}</div>`;
@@ -178,24 +181,29 @@ function viewDay() {
     }
     html += `</div>`;
   }
+  html += waterCard(current);
   if (!ready()) return html + needProfile();
   const r = dayResult(current);
   html += `<div class="card"><h2>Com'è andata</h2>${verdictHtml(r.verdict)}`;
   if (!d.entries.length) html += `<div class="mascot" aria-hidden="true"></div><p class="mute">Aggiungi quello che mangi per vedere i voti.</p>`;
   else if (r.open) html += `<p class="mute">Giornata in corso: segnalo solo ciò che è già troppo.</p><button class="wide" data-act="done">Ho finito di mangiare per oggi</button>`;
   else if (current === today()) html += `<button class="wide small" data-act="done">Riapri la giornata</button>`;
-  return html + (d.entries.length ? nutrientList(r.rows) + DAY_NOTE : "") + `</div>`;
+  return html + (d.entries.length ? nutrientList(r.rows, "day") + DAY_NOTE : "") + `</div>`;
 }
 
-const DAY_NOTE = `<p class="mute">Vitamine e minerali contano come media di più giorni: un giorno basso non è un problema. Nel sodio conta anche il sale che aggiungi: registralo alla voce «Sale».</p>`;
+const DAY_NOTE = `<p class="mute">Vitamine e minerali contano come media di più giorni: un giorno basso non è un problema. Conta anche il sale che aggiungi tu: registralo alla voce «Sale».</p>`;
 function viewWeek() {
-  return weightCard() + weekVotes();
+  return weightCard() + weekVotes() + groupsCard();
 }
+const lastWeek = () => Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
+// giornate complete degli ultimi 7 giorni, quelle su cui si fa la media
+const weekUsed = () => {
+  const logged = lastWeek().filter(x => day(x).entries.length && (x < today() || day(x).done));
+  return { logged, used: logged.filter(x => !looksPartial(x)) };
+};
 function weekVotes() {
   if (!ready()) return needProfile();
-  const dates = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
-  const logged = dates.filter(x => day(x).entries.length && (x < today() || day(x).done));
-  const used = logged.filter(x => !looksPartial(x)), skipped = logged.length - used.length;
+  const dates = lastWeek(), { logged, used } = weekUsed(), skipped = logged.length - used.length;
   const skipNote = skipped ? `<p class="mute">${skipped === 1 ? "Un giorno escluso" : skipped + " giorni esclusi"} dalla media perché sembra${skipped === 1 ? "" : "no"} registrat${skipped === 1 ? "o" : "i"} a metà. Se hai davvero mangiato così poco, è troppo poco.</p>` : "";
   let html = `<div class="card"><div class="week">` + dates.map(x => {
     const v = day(x).entries.length ? dayResult(x).verdict : null;
@@ -207,7 +215,7 @@ function weekVotes() {
   for (const k in all.sum) all.sum[k] /= used.length;
   const rows = evaluate(all, targetsFor(db.profile, db.overrides), db.profile.show, false);
   const v = overall(rows, all.sum.kcal, energy(db.profile).bmr);
-  return html + `<div class="card"><h2>Media degli ultimi 7 giorni</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${skipNote}${nutrientList(rows)}</div>`;
+  return html + `<div class="card"><h2>Media degli ultimi 7 giorni</h2>${verdictHtml(v)}<p class="mute">Calcolata su ${used.length} ${used.length === 1 ? "giorno" : "giorni"} su 7${used.length < 4 ? ": con così pochi giorni vale poco" : ""}.</p>${skipNote}${nutrientList(rows, "week")}</div>`;
 }
 
 // sotto metà del metabolismo a riposo la giornata è quasi certamente registrata a metà
@@ -247,8 +255,10 @@ function dialogGrams(food, entry, grams) {
   <button class="primary wide" data-act="save-entry">Salva</button>
   ${entry ? `<button class="wide" data-act="del-entry">Elimina</button>` : ""}`);
 }
-function addEntry(meal, name, grams, per100, src) {
-  editDay(current).entries.push({ id: uid(), meal, name, grams, per100, src });
+function addEntry(meal, name, grams, per100, src, grp) {
+  // il gruppo di alimenti si fissa nella voce, come i valori
+  grp ||= db.custom.find(c => c.name === name)?.grp || groupOf({ name });
+  editDay(current).entries.push({ id: uid(), meal, name, grams, per100, src, grp });
 }
 
 // ---------- IA: foto o descrizione ----------
@@ -294,7 +304,7 @@ async function analyzeMeal(kind) {
   proposals = (Array.isArray(data.alimenti) ? data.alimenti : []).slice(0, 20).map(a => {
     const match = a.catalogo && all.find(f => f.name === a.catalogo);
     return { name: match ? match.name : String(a.nome || "Alimento").slice(0, 60), grams: Math.min(Math.max(Number(a.grammi) || 100, 1), 3000),
-      per100: match ? match.per100 : toVector(a.per100), src: match ? match.src : "ia" };
+      per100: match ? match.per100 : toVector(a.per100), src: match ? match.src : "ia", grp: match ? match.grp : AI_GROUPS[a.gruppo] && groupFor(AI_GROUPS[a.gruppo]) };
   }).filter(x => x.per100[0] != null);
   if (!$("#ai-out")) return;
   $("#ai-out").innerHTML = !proposals.length ? `<p class="warn">Non ho riconosciuto cibo.</p>` :
@@ -303,11 +313,18 @@ async function analyzeMeal(kind) {
 }
 
 // ---------- cibi personali ----------
-const EXTRA = NUTRIENTS.filter(n => !["kcal", "prot", "carb", "fat"].includes(n.k));
+// "frutta e verdura" non è un valore dell'etichetta: si sceglie con il gruppo
+const EXTRA = NUTRIENTS.filter(n => !["kcal", "prot", "carb", "fat", "fv"].includes(n.k));
+function setFields(vec) {
+  NKEYS.forEach((k, i) => { const f = $(`[data-k="${k}"]`); if (f && vec[i] != null) f.value = toShown(k, vec[i]); });
+  if (vec[IDX.water] != null) pending.water = vec[IDX.water];
+}
 function dialogFood(existing, prefill) {
   const food = existing || prefill;
-  pending = { custom: existing, code: food?.code, src: prefill?.src, fromAI: false };
-  const v = k => food?.per100[NKEYS.indexOf(k)] ?? "";
+  pending = { custom: existing, code: food?.code, src: prefill?.src, fromAI: false, water: food?.per100[IDX.water] ?? null };
+  const v = k => food?.per100[IDX[k]] == null ? "" : toShown(k, food.per100[IDX[k]]);
+  const grp = food?.grp ? groupKey(food.grp) : food?.name ? groupKey(guessGroup(food.name)) : "";
+  pending.grp = grp;
   const field = n => `<label>${n.n} (${n.u})<input data-k="${n.k}" type="number" inputmode="decimal" step="any" min="0" value="${v(n.k)}"></label>`;
   openDialog(`<h2>${existing ? "Modifica cibo" : "Nuovo cibo"}</h2>
   <label>Nome<input id="fname" value="${esc(food?.name)}"></label>
@@ -316,6 +333,7 @@ function dialogFood(existing, prefill) {
   <p class="mute">Valori per 100 g. Lascia vuoto ciò che non sai.</p>
   <div class="grid">${NUTRIENTS.filter(n => ["kcal", "prot", "carb", "fat"].includes(n.k)).map(field).join("")}</div>
   <details><summary>Altri valori</summary><div class="grid">${EXTRA.map(field).join("")}</div></details>
+  <label>Gruppo di alimenti<select id="fgrp">${Object.entries(GROUP_CHOICES).map(([k, t]) => `<option value="${k}" ${k === grp ? "selected" : ""}>${t}</option>`).join("")}</select></label>
   <label>Porzione abituale (g)<input id="fportion" type="number" inputmode="decimal" value="${food?.portion || 100}"></label>
   <button class="primary wide" data-act="save-food">Salva</button>
   ${existing ? `<button class="wide" data-act="del-food">Elimina</button>` : ""}`);
@@ -323,9 +341,12 @@ function dialogFood(existing, prefill) {
 function viewFoods() {
   return `<div class="card"><h2>I miei pasti</h2><ul class="list">${db.meals.map((m, i) => `<li data-act="use-meal" data-i="${i}"><span>${esc(m.name)}</span><span class="mute">${sumKcal(m.items)} kcal</span></li>`).join("")}</ul>
   <button class="wide" data-act="new-meal">+ Nuovo pasto</button></div>
+  <div class="card"><h2>Ricette tue</h2><p class="mute">Inserisci una volta gli ingredienti, poi registri solo i grammi del piatto.</p>
+  <ul class="list">${db.custom.filter(c => c.recipe).map(c => `<li data-act="edit-recipe" data-name="${esc(c.name)}"><span>${esc(c.name)}</span><span class="mute">${c.per100[0] == null ? "?" : Math.round(c.per100[0])} kcal/100 g</span></li>`).join("")}</ul>
+  <button class="wide" data-act="new-recipe">+ Nuova ricetta</button></div>
   <div class="card"><button class="primary wide" data-act="new-food" style="margin:0">+ Nuovo cibo</button>
   <label>Cerca<input id="fq" type="search" autocomplete="off"></label><ul class="list" id="flist"></ul></div>
-  <p class="mute">Catalogo: valori per 100 g da USDA FoodData Central; i piatti italiani sono ricette tipo. Marche e ricette di casa possono differire.</p>`;
+  <p class="mute">Catalogo: valori per 100 g dalla tabella Ciqual 2025 dell'Anses (Francia); dove manca un dato, da USDA FoodData Central. I piatti italiani sono ricette tipo: marche e ricette di casa possono differire.</p>`;
 }
 let shown = [];
 function renderFoodList(q) {
@@ -352,10 +373,11 @@ function viewProfile() {
   return html + `<div class="card"><h2>Fabbisogno al giorno</h2>
   <p class="mute">A riposo ${Math.round(e.bmr)} kcal, con la tua attività ${Math.round(e.tdee)} kcal. ${e.note}</p>
   <p class="mute">Gli zuccheri liberi sono quelli aggiunti e dei succhi: frutta, verdura e latte non contano.</p>
+  <p class="mute">Il sale è il limite europeo e OMS (5 g al giorno). Frutta e verdura: almeno 400 g (OMS), patate escluse.</p>
   <p class="mute">Sono stime per adulti sani (riferimenti EFSA e OMS), non valide in gravidanza o allattamento. Con patologie o terapie, chiedi a un medico o dietista. Puoi modificare ogni numero.</p>
   <label>Note per l'IA (facoltative)<input id="notes" placeholder="es. vegetariano, corro 3 volte a settimana"></label>
   <button class="wide" data-act="ai-targets">✨ Fai proporre all'IA</button><div id="ai-out"></div>
-  <div class="grid">${NUTRIENTS.map(n => `<label>${n.n} (${n.u})${db.overrides[n.k] != null ? " ✎" : ""}<input data-t="${n.k}" type="number" inputmode="decimal" step="any" value="${t[n.k]}"></label>`).join("")}</div>
+  <div class="grid">${NUTRIENTS.map(n => `<label>${n.n} (${n.u})${db.overrides[n.k] != null ? " ✎" : ""}<input data-t="${n.k}" type="number" inputmode="decimal" step="any" value="${toShown(n.k, t[n.k])}"></label>`).join("")}</div>
   <button class="primary wide" data-act="save-targets">Salva le modifiche</button>
   <button class="wide" data-act="reset-targets">Torna ai valori calcolati</button></div>`;
 }
@@ -373,7 +395,7 @@ async function proposeTargets() {
   const changed = NUTRIENTS.filter(n => aiTargets[n.k] != null && Math.abs(aiTargets[n.k] - now[n.k]) > now[n.k] * 0.02);
   if (!$("#ai-out")) return;
   $("#ai-out").innerHTML = `<div class="item"><p>${esc(data.spiegazione)}</p>` + (changed.length
-    ? `<ul>${changed.map(n => `<li>${n.n}: ${now[n.k]} → <b>${aiTargets[n.k]}</b> ${n.u}</li>`).join("")}</ul><button class="primary wide" data-act="ai-accept">Applica</button>`
+    ? `<ul>${changed.map(n => `<li>${n.n}: ${toShown(n.k, now[n.k])} → <b>${toShown(n.k, aiTargets[n.k])}</b> ${n.u}</li>`).join("")}</ul><button class="primary wide" data-act="ai-accept">Applica</button>`
     : `<p>Nessuna modifica proposta.</p>`) + `</div>`;
 }
 
@@ -384,6 +406,8 @@ function viewSettings() {
   return `<div class="card"><h2>Tema</h2><div class="themes">${Object.entries(THEMES).map(([k, [n]]) =>
     `<button data-act="theme" data-theme-id="${k}" class="${k === theme ? "on" : ""}" aria-pressed="${k === theme}"><i class="sw-${k}"></i>${n}</button>`).join("")}</div>
   ${theme === "aero" ? `<label class="check"><input type="checkbox" id="anim" ${db.animations !== false ? "checked" : ""}>Pesciolini e bolle in movimento</label>` : ""}</div>
+  <div class="card"><h2>Acqua</h2><label class="check"><input type="checkbox" id="water-on" ${db.waterOn ? "checked" : ""}>Voglio segnare l'acqua che bevo</label>
+  <p class="mute">È facoltativo. Anche senza, l'app stima l'acqua contenuta in cibi e bevande del diario.</p></div>
   <div class="card"><h2>Intelligenza artificiale</h2>
   <label>Servizio<select id="provider">${Object.entries(AI_PRESETS).map(([k, v]) => `<option value="${k}" ${k === a.provider ? "selected" : ""}>${v.name}</option>`).join("")}</select></label>
   <label>API key<input id="key" type="password" autocomplete="off" value="${esc(a.key)}"></label>
@@ -398,7 +422,7 @@ function viewSettings() {
   <label>Indirizzo del ponte (facoltativo)<input id="bridge" type="url" value="${esc(db.bridge || "")}" placeholder="${esc(bridgeUrl() || "https://…workers.dev")}"></label>
   <p class="mute">Serve solo se la ricerca per nome non risponde. ${!db.bridge && bridgeUrl() ? "Ora uso quello di DeepSeek." : ""}</p>
   <button class="wide" data-act="save-bridge">Salva</button></div>
-  <div class="card"><h2>Backup</h2><p class="mute">I dati stanno solo su questo telefono: se cancelli i dati del browser li perdi. La API key non viene esportata.</p>
+  <div class="card"><h2>Backup</h2><p class="mute">I dati stanno solo su questo telefono: se cancelli i dati del browser li perdi. La API key non viene esportata. ${db.lastBackup ? `Ultima esportazione: ${nice(db.lastBackup)}.` : "Non hai ancora esportato nulla."}</p>
   <button class="wide" data-act="export">Esporta i dati</button>
   <label>Importa un backup<input id="import" type="file" accept="application/json,.json"></label></div>
   <p class="version">Versione ${VERSION}</p>`;
@@ -411,18 +435,23 @@ function saveAI() {
 function exportData() {
   const { ai, aiSaved, ...data } = db;
   const file = new File([JSON.stringify(data)], `dieta-backup-${today()}.json`, { type: "application/json" });
-  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  const done = () => { db.lastBackup = today(); save(); render(); };
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).then(done, () => {});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  done();
 }
 async function importData(file) {
   try {
     const data = JSON.parse(await file.text());
     if (!data || typeof data.days !== "object" || !Array.isArray(data.custom)) throw 0;
-    const vec = v => Array.isArray(v) && v.length === NKEYS.length && v.every(x => x === null || typeof x === "number");
-    for (const d of Object.values(data.days)) if (!d.entries.every(e => vec(e.per100) && typeof e.grams === "number")) throw 0;
-    if (!data.custom.every(c => typeof c.name === "string" && vec(c.per100))) throw 0;
-    if (!(data.meals || []).every(m => typeof m.name === "string" && m.items.every(x => typeof x.name === "string" && typeof x.grams === "number" && vec(x.per100)))) throw 0;
+    // i backup vecchi hanno una colonna in meno (l'acqua)
+    const vec = v => Array.isArray(v) && v.length >= NKEYS.length - 1 && v.length <= NKEYS.length && v.every(x => x === null || typeof x === "number");
+    const grp = g => g === undefined || (g !== null && typeof g === "object" && Object.values(g).every(x => typeof x === "number"));
+    const item = x => typeof x.name === "string" && typeof x.grams === "number" && vec(x.per100) && grp(x.grp);
+    for (const d of Object.values(data.days)) if (!d.entries.every(item) || !(d.water === undefined || typeof d.water === "number")) throw 0;
+    if (!data.custom.every(c => typeof c.name === "string" && vec(c.per100) && grp(c.grp) && (c.recipe === undefined || c.recipe.items.every(item)))) throw 0;
+    if (!(data.meals || []).every(m => typeof m.name === "string" && m.items.every(item))) throw 0;
     if (!(data.weights || []).every(w => /^\d{4}-\d\d-\d\d$/.test(w.date) && typeof w.kg === "number" && (w.waist === undefined || typeof w.waist === "number"))) throw 0;
     if (!(data.hidden || []).every(h => typeof h === "string")) throw 0;
     if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
@@ -445,13 +474,13 @@ const actions = {
   portion: el => { $("#grams").value = el.dataset.g; },
   entry: el => {
     const e = day(current).entries.find(x => x.id === el.dataset.id);
-    dialogGrams({ name: e.name, per100: e.per100, src: e.src, portion: catalog().find(f => f.name === e.name)?.portion || e.grams }, e);
+    dialogGrams({ name: e.name, per100: e.per100, src: e.src, grp: e.grp, portion: catalog().find(f => f.name === e.name)?.portion || e.grams }, e);
   },
   "save-entry": () => {
     const g = num($("#grams").value), meal = $("#meal").value, { food, entry } = pending;
     if (!(g > 0 && g <= 5000)) return toast("Scrivi i grammi.");
     if (entry) Object.assign(entry, { grams: g, meal });
-    else addEntry(meal, food.name, g, food.per100, food.src);
+    else addEntry(meal, food.name, g, food.per100, food.src, food.grp);
     save(); closeDialog(); render();
   },
   "del-entry": () => { const d = editDay(current); d.entries = d.entries.filter(e => e.id !== pending.entry.id); save(); closeDialog(); render(); },
@@ -463,7 +492,7 @@ const actions = {
     let n = 0;
     proposals.forEach((x, i) => {
       const g = num($(`#g${i}`).value);
-      if ($(`#use${i}`).checked && g > 0) { addEntry(meal, x.name, Math.min(g, 5000), x.per100, x.src); n++; }
+      if ($(`#use${i}`).checked && g > 0) { addEntry(meal, x.name, Math.min(g, 5000), x.per100, x.src, x.grp); n++; }
     });
     if (!n) return toast("Nessun alimento selezionato.");
     save(); closeDialog(); render();
@@ -472,23 +501,31 @@ const actions = {
   food: el => {
     const f = shown[+el.dataset.i];
     const own = db.custom.find(c => c.name === f.name);
-    own ? dialogFood(own) : dialogGrams(f);
+    own?.recipe ? dialogRecipe(own) : own ? dialogFood(own) : dialogGrams(f);
   },
   "ai-food": el => runAI(el, async () => {
     const name = $("#fname").value.trim();
     if (!name) throw new Error("Scrivi prima il nome del cibo.");
-    const vec = toVector((await aiCall(db.ai, foodPrompt(name))).per100);
-    NKEYS.forEach((k, i) => { const f = $(`[data-k="${k}"]`); if (f && vec[i] != null) f.value = vec[i]; });
+    const data = await aiCall(db.ai, foodPrompt(name));
+    setFields(toVector(data.per100));
+    if (AI_GROUPS[data.gruppo]) $("#fgrp").value = AI_GROUPS[data.gruppo];
     pending.fromAI = true;
     $("#ai-out").innerHTML = `<p class="mute">Valori stimati dall'IA: confrontali con l'etichetta se ce l'hai.</p>`;
   }),
   "save-food": () => {
     const name = $("#fname").value.trim().slice(0, 60);
-    const per100 = NKEYS.map(k => { const v = num($(`[data-k="${k}"]`).value); return v != null && v >= 0 ? v : null; });
+    const per100 = NKEYS.map(k => {
+      if (k === "water") return pending.water;
+      const input = $(`[data-k="${k}"]`), v = num(input.value);
+      if (v == null || v < 0) return null;
+      // un campo non toccato tiene il valore preciso, senza arrotondamenti di andata e ritorno
+      return input.value === input.defaultValue && pending.custom ? pending.custom.per100[IDX[k]] : fromShown(k, v);
+    });
     if (!name || per100[0] == null) return toast("Servono almeno nome e calorie.");
     const old = pending.custom;
     if (catalog().some(f => f.name === name && f.name !== old?.name)) return toast("Esiste già un cibo con questo nome.");
-    const food = { name, per100, portion: num($("#fportion").value) || 100, src: pending.fromAI ? "ia" : old?.src || pending.src || "u", ...(pending.code ? { code: pending.code } : {}) };
+    const chosen = $("#fgrp").value;
+    const food = { name, per100, grp: chosen === pending.grp && old?.grp ? old.grp : groupFor(chosen), portion: num($("#fportion").value) || 100, src: pending.fromAI ? "ia" : old?.src || pending.src || "u", ...(pending.code ? { code: pending.code } : {}) };
     if (old) Object.assign(old, food); else db.custom.unshift(food);
     save(); closeDialog(); render(); toast("Cibo salvato.");
   },
@@ -503,12 +540,12 @@ const actions = {
     const edited = { ...db.overrides }, touched = [];
     document.querySelectorAll("[data-t]").forEach(i => {
       if (i.value === i.defaultValue) return;
-      const k = i.dataset.t, v = num(i.value);
+      const k = i.dataset.t, v = num(i.value) == null ? null : fromShown(k, num(i.value));
       if (v > 0) { edited[k] = v; touched.push(k); } else delete edited[k];
     });
     db.overrides = sanitizeTargets(edited, db.profile);
     const clipped = touched.filter(k => Math.abs(db.overrides[k] - edited[k]) > 1)
-      .map(k => `${NUTRIENTS.find(n => n.k === k).n}: ${db.overrides[k]} invece di ${edited[k]}`);
+      .map(k => `${NUTRIENTS.find(n => n.k === k).n}: ${toShown(k, db.overrides[k])} invece di ${toShown(k, edited[k])}`);
     save(); render();
     toast(clipped.length ? `Oltre il limite di sicurezza per la tua scheda. ${clipped.join("; ")}.` : "Valori salvati.");
   },
@@ -549,6 +586,7 @@ document.addEventListener("change", async ev => {
   }
   if (el.id === "import" && el.files[0]) importData(el.files[0]);
   if (el.id === "anim") { db.animations = el.checked; save(); applyTheme(); }
+  if (el.id === "water-on") { db.waterOn = el.checked; save(); render(); }
   // cambiando servizio si azzerano modello e indirizzo del precedente
   if (el.id === "provider") {
     (db.aiSaved ||= {})[db.ai.provider] = db.ai; // ogni servizio tiene la sua chiave
@@ -561,6 +599,9 @@ document.addEventListener("change", async ev => {
     no.forEach(k => $(`[data-goal="${k}"]`).checked = false);
   }
 });
+
+// le righe dei nutrienti si aprono anche da tastiera
+document.addEventListener("keydown", ev => { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches(".nut[data-act]")) { ev.preventDefault(); ev.target.click(); } });
 
 applyTheme();
 navigator.storage?.persist?.();

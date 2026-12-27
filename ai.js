@@ -65,12 +65,14 @@ function parseJson(text) {
   catch { throw new Error("L'IA ha risposto in modo non leggibile. Riprova."); }
 }
 
-const UNITS_HINT = "kcal; prot, carb, zuc, fib, fat, sat in grammi; na, k, ca, fe, mg, zn, p, vC, vE, b1, b2, b3, b6 in mg; se, vA, vD, fol, b12 in microgrammi; carb = carboidrati disponibili, senza le fibre (come nelle etichette europee); vA in retinolo equivalenti";
+const UNITS_HINT = "kcal; prot, carb, zuc, fib, fat, sat in grammi; na, k, ca, fe, mg, zn, p, vC, vE, b1, b2, b3, b6 in mg; se, vA, vD, fol, b12 in microgrammi; carb = carboidrati disponibili, senza le fibre (come nelle etichette europee); vA in retinolo equivalenti; water = acqua contenuta, in grammi";
+const GROUP_HINT = `"gruppo" è uno fra "frutta_verdura" (non succhi né patate), "legumi", "legumi_secchi", "pesce", "carne_rossa", "carne_lavorata", oppure null`;
+const AI_GROUPS = { frutta_verdura: "fv", legumi: "leg", legumi_secchi: "legs", pesce: "fish", carne_rossa: "red", carne_lavorata: "proc" };
 const SUGAR_HINT = "In zuc non contare gli zuccheri naturalmente presenti in frutta fresca intera, verdura e latte o yogurt bianco.";
 
 // Converte l'oggetto {chiave: valore} dell'IA nel vettore usato dall'app
 function toVector(obj) {
-  const max = { kcal: 902, prot: 100, carb: 100, zuc: 100, fib: 90, fat: 100, sat: 100, na: 40000 };
+  const max = { kcal: 902, prot: 100, carb: 100, zuc: 100, fib: 90, fat: 100, sat: 100, na: 40000, water: 100 };
   return NKEYS.map(k => {
     const raw = obj?.[k];
     if (raw === null || raw === undefined || raw === "") return null;
@@ -85,22 +87,24 @@ Elenca ogni alimento presente con una stima dei grammi della porzione mangiata.
 Se un alimento corrisponde a una voce di questo catalogo, copia il nome ESATTO in "catalogo"; altrimenti metti null e fornisci "per100" con i valori per 100 g (${UNITS_HINT}; null se non lo sai).
 Attento a crudo/cotto. Considera anche olio e condimenti probabili.
 ${SUGAR_HINT}
+Per gli alimenti fuori catalogo ${GROUP_HINT}.
 Catalogo: ${catalog.join(" | ")}
-Rispondi SOLO con JSON: {"alimenti":[{"nome":"...","grammi":0,"catalogo":null,"per100":{"kcal":0,"prot":0}}]}
+Rispondi SOLO con JSON: {"alimenti":[{"nome":"...","grammi":0,"catalogo":null,"gruppo":null,"per100":{"kcal":0,"prot":0}}]}
 Se non riconosci cibo: {"alimenti":[]}`;
 }
 
 function foodPrompt(name) {
   return `Valori nutrizionali medi per 100 g di "${name}" (${UNITS_HINT}). Usa null se non hai un dato affidabile.
 ${SUGAR_HINT}
-Rispondi SOLO con JSON: {"per100":{${NKEYS.map(k => `"${k}":0`).join(",")}}}`;
+${GROUP_HINT}.
+Rispondi SOLO con JSON: {"gruppo":null,"per100":{${NKEYS.map(k => `"${k}":0`).join(",")}}}`;
 }
 
 function targetsPrompt(p, base, notes) {
   return `Adulto: sesso ${p.sex}, ${p.age} anni, ${p.weight} kg, ${p.height} cm, massa grassa ${p.bf || "non nota"} %, fattore di attività ${p.activity}, obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ") || "nessuno"}.
 ${notes ? `Note dell'utente: "${notes}".` : ""}
 Fabbisogni giornalieri già calcolati con le linee guida EFSA (${UNITS_HINT}): ${JSON.stringify(base)}.
-zuc è il limite di zuccheri liberi (aggiunti e dei succhi).
+zuc è il limite di zuccheri liberi (aggiunti e dei succhi). na è il sodio in mg (nell'app si vede come sale). fv è frutta e verdura in grammi, mai sotto 400.
 Le calorie non possono scendere sotto ${Math.round(energy(p).floor)}. Proteine*4 + carboidrati*4 + grassi*9 deve dare le calorie.
 Proponi modifiche solo dove età, attività, obiettivi o note le giustificano. Non sostituirti a un medico.
 Rispondi SOLO con JSON: {"valori":{"chiave":numero},"spiegazione":"massimo 3 frasi in italiano"}`;

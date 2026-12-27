@@ -33,6 +33,13 @@ Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati
   Se il prodotto manca, inserisci i valori a mano o fotografa l'etichetta (con l'IA).
 - **Cosa mi manca:** nel diario. I suggerimenti funzionano anche senza IA.
 
+- **Da dove viene:** tocca un nutriente (nel diario o nella media settimanale) per vedere quali cibi lo portano.
+- **Gruppi di alimenti:** frutta e verdura contano nel voto (almeno 400 g al giorno). In "Andamento" trovi le porzioni
+  settimanali di legumi, pesce, carne rossa e salumi. Per i cibi creati da te scegli il "Gruppo di alimenti".
+- **Ricette tue:** scheda "Cibi". Metti gli ingredienti a crudo e, se puoi, il peso del piatto cotto; poi registri i grammi del piatto.
+- **Acqua (facoltativa):** si attiva in Opzioni. Anche spenta, il diario mostra l'acqua stimata di cibi e bevande.
+- **Backup:** dopo qualche giorno di uso l'app ti ricorda di esportare i dati, al massimo ogni due settimane.
+
 ## Se la ricerca per nome non risponde
 Open Food Facts spesso la blocca alle app nel browser. Il codice a barre funziona lo stesso.
 Per attivare la ricerca (gratis, vale per tutti e due):
@@ -45,16 +52,18 @@ Per attivare la ricerca (gratis, vale per tutti e due):
 ## Da sapere
 - **Backup:** Opzioni → "Esporta i dati", ogni tanto. Cancellando i dati del browser si perde tutto.
 - **Foto:** i grammi stimati possono sbagliare di parecchio. Controllali sempre.
-- **Sale e olio:** vanno registrati, altrimenti sodio, grassi e calorie risultano più bassi del vero.
+- **Sale e olio:** vanno registrati, altrimenti sale, grassi e calorie risultano più bassi del vero.
 - **Voti:** stime per adulti sani. Non valgono in gravidanza o allattamento e non sostituiscono un medico o un dietista.
   Un giorno solo dice poco: per vitamine e minerali guarda la media in "Andamento".
 - **Come si calcola:** calorie con Mifflin-St Jeor (Katch-McArdle solo se la massa grassa è misurata);
   fabbisogni EFSA; carboidrati 45-60% e grassi 20-35% delle calorie; zuccheri liberi sotto il 10% (OMS),
-  senza contare frutta, verdura e latte.
-- **Dati dei cibi:** in gran parte USDA FoodData Central (pubblico dominio), quindi alimenti di tipo americano:
-  per prodotti italiani di marca crea un cibo con i valori dell'etichetta.
-  Mozzarella, Parmigiano e prosciutto cotto hanno i macro e il sodio di tabelle italiane.
-  Bresaola e pane carasau hanno valori approssimativi (solo macro e sodio).
+  senza contare frutta, verdura e latte; sale entro 5 g (OMS, pari ai 2 g di sodio EFSA); frutta e verdura
+  almeno 400 g (OMS); acqua totale 2,5 l uomini e 2 l donne (EFSA). Le porzioni settimanali seguono
+  le indicazioni italiane (SINU, CREA).
+- **Dati dei cibi:** Anses, tabella Ciqual 2025 (Francia, Licence Ouverte, ciqual.anses.fr). Dove manca un dato
+  o un alimento, USDA FoodData Central (pubblico dominio). Sono medie: per prodotti di marca usa l'etichetta.
+  Il prosciutto cotto ha macro e sodio di tabelle italiane; Parmigiano e Grana l'acqua dichiarata dal consorzio
+  o stimata. Il pane carasau ha valori approssimativi.
 - **Prodotti confezionati:** dati di Open Food Facts (openfoodfacts.org, licenza ODbL), inseriti da volontari.
 - **Lettore di codici:** ZXing (licenza Apache 2.0).
 - **Aggiornamenti:** ricarica i file modificati nello stesso repository; l'app si aggiorna alla riapertura.
