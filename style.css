@@ -256,7 +256,7 @@ nav button{min-width:0;padding-left:0;padding-right:0}
 .body-map{display:grid;grid-template-columns:1fr 1fr;gap:4px;max-width:420px;margin:8px auto}
 .body-map svg{width:100%;height:auto;display:block}
 .body-map .skin{fill:color-mix(in srgb,var(--mute) 16%,#fff)}
-.body-map path[data-act]{stroke:#fff;stroke-width:1.2;cursor:pointer}
+.body-map path:not(.skin){stroke:#fff;stroke-width:1.2}.body-map path[data-act]{cursor:pointer}
 .body-map text{font-size:13px;fill:var(--mute);text-anchor:middle}
 .body-map .m0,.legend .m0,.bar i.m0{fill:color-mix(in srgb,var(--mute) 34%,#fff);background:color-mix(in srgb,var(--mute) 34%,#fff)}
 .body-map .m1,.legend .m1,.bar i.m1{fill:var(--l2);background:var(--l2)}
@@ -266,3 +266,8 @@ nav button{min-width:0;padding-left:0;padding-right:0}
 .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px}
 .imp-row{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:6px 0}
 .imp-row label.check{flex:1;min-width:0;align-items:flex-start;margin:0}
+.body-map .h2,.legend .h2{fill:#d6402b;background:#d6402b}
+.body-map .h1,.legend .h1{fill:#f2b632;background:#f2b632}
+.ex-map{margin:10px 0}.ex-map .body-map{max-width:260px;margin:0 auto}
+.sug button.link{flex:1;min-width:0;background:none;border:0;box-shadow:none;padding:4px 0;text-align:left;border-radius:0;color:inherit;font-weight:inherit}
+[data-theme] .sug button.link{background:none;border:0;box-shadow:none;outline:0}

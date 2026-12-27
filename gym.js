@@ -34,9 +34,9 @@ const muscleText = list => list.map(m => MUSCLE_NAMES[m]).join(", ");
 
 // ---------- calcoli ----------
 // serie settimanali per muscolo: 1 se è il principale, mezza se aiuta
-function volume() {
+function volume(days = db.gym.days) {
   const sets = Array(17).fill(0), freq = Array(17).fill(0), groups = BIG_GROUPS.map(() => 0);
-  for (const d of db.gym.days) {
+  for (const d of days) {
     const today_ = Array(17).fill(0), inGroup = BIG_GROUPS.map(() => 0);
     for (const item of d.items) {
       const ex = exById(item.ex);
@@ -121,13 +121,17 @@ const SHAPES = {
     [12, "M70 233C68 250 70 268 75 283L90 283C94 265 96 248 97 231C88 237 78 237 70 233Z"],
     [15, "M73 298C66 314 70 336 80 347C88 336 94 316 90 298C86 293 78 293 73 298Z"]],
 };
-function bodySvg(side, sets) {
+function bodySvg(side, level, clickable) {
   const mirror = inner => `${inner}<g transform="translate(200 0) scale(-1 1)">${inner}</g>`;
-  const zones = SHAPES[side].map(([m, d]) => `<path class="m${muscleLevel(sets[m])}" d="${d}" data-act="gym-muscle" data-m="${m}"><title>${MUSCLE_NAMES[m]}</title></path>`).join("");
+  const zones = SHAPES[side].map(([m, d]) => `<path class="${level(m)}" d="${d}"${clickable ? ` data-act="gym-muscle" data-m="${m}"` : ""}><title>${MUSCLE_NAMES[m]}</title></path>`).join("");
   return `<svg viewBox="0 0 200 400" role="img" aria-label="${side === "front" ? "Corpo visto davanti" : "Corpo visto dietro"}">
     ${mirror(`<path class="skin" d="${BODY}"/>`)}<circle class="skin" cx="100" cy="34" r="22"/>${mirror(zones)}
     <text x="100" y="399">${side === "front" ? "davanti" : "dietro"}</text></svg>`;
 }
+const bodyMap = (level, clickable) => `<div class="body-map">${bodySvg("front", level, clickable)}${bodySvg("back", level, clickable)}</div>`;
+// per un esercizio: rosso il muscolo che lavora di più, giallo quelli che aiutano
+const exerciseMap = x => !x.p.length && !x.s.length ? "" : `<div class="ex-map">${bodyMap(m => x.p.includes(m) ? "h2" : x.s.includes(m) ? "h1" : "m0")}
+  <p class="legend"><span><i class="h2"></i>lavora di più</span><span><i class="h1"></i>aiuta</span></p></div>`;
 function viewMuscles() {
   if (!db.gym.days.some(d => d.items.length)) return `<div class="card"><h2>Muscoli allenati</h2><p>Qui vedi quali muscoli copre la tua scheda. Prima aggiungi qualche esercizio.</p><button class="primary wide" data-act="gym-seg" data-seg="plan">Vai alla scheda</button></div>`;
   const { sets, freq, groups } = volume(), mass = db.profile?.goals?.massa;
@@ -141,11 +145,124 @@ function viewMuscles() {
   return `<div class="card"><h2>La settimana</h2>
   <div class="verdict L${level}">${twice} gruppi su 7</div><p class="mute">allenati almeno 2 volte a settimana, il minimo consigliato dall'OMS per i muscoli.${missing.length ? ` Sotto: ${missing.join(", ")}.` : ""}</p>
   ${mass ? `<p class="mute">Per mettere massa: ${enough} ${enough === 1 ? "muscolo principale su 13 arriva" : "muscoli principali su 13 arrivano"} a circa 10 serie a settimana.</p>` : ""}${activity}
-  <div class="body-map">${bodySvg("front", sets)}${bodySvg("back", sets)}</div>
+  ${bodyMap(m => "m" + muscleLevel(sets[m]), true)}
   <p class="legend">${MUSCLE_LEVELS.map((t, i) => `<span><i class="m${i}"></i>${t}</span>`).join("")}</p></div>
+  ${suggestCard()}
   <div class="card"><h2>Serie a settimana</h2><p class="mute">Una serie vale 1 per il muscolo principale e mezza per quelli che aiutano. Tocca un muscolo per trovare gli esercizi.</p>
   ${order.map(m => `<div class="nut" role="button" tabindex="0" data-act="gym-muscle" data-m="${m}"><div class="nut-top"><span>${MUSCLE_NAMES[m]} <span class="mute">${String(Math.round(sets[m] * 2) / 2).replace(".", ",")} serie${freq[m] ? `, ${times(Math.round(freq[m] * 10) / 10)}` : ""}</span></span><span class="tag">${MUSCLE_LEVELS[muscleLevel(sets[m])]}</span></div><div class="bar"><i class="m${muscleLevel(sets[m])}" style="width:${Math.min(100, sets[m] * 10)}%"></i></div></div>`).join("")}
   <p class="mute">Le 10 serie sono il riferimento ACSM 2026 per la crescita muscolare. Se è un inizio o ci sono dolori o problemi di salute, fatti seguire da un istruttore o da un medico.</p></div>`;
+}
+
+// ---------- cosa aggiungere ----------
+const MAJOR = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 15];
+const GEARS = { all: ["Tutta la palestra", () => true], db: ["Manubri e corpo libero", x => x.equip === "db" || x.equip === "body" || x.id === "Inverted_Row"],
+  body: ["Solo corpo libero", x => x.equip === "body" || x.id === "Inverted_Row"] };
+// esercizi comuni e sicuri fra cui scegliere i suggerimenti
+const POOL = ["Barbell_Bench_Press_-_Medium_Grip", "Incline_Dumbbell_Press", "Dumbbell_Bench_Press", "Butterfly", "Pushups",
+  "Wide-Grip_Lat_Pulldown", "Seated_Cable_Rows", "One-Arm_Dumbbell_Row", "Bent_Over_Two-Dumbbell_Row", "Pullups", "Chin-Up", "Inverted_Row",
+  "Dumbbell_Shrug", "Face_Pull", "Superman", "Hyperextensions_Back_Extensions",
+  "Dumbbell_Shoulder_Press", "Side_Lateral_Raise", "Dumbbell_Bicep_Curl", "Barbell_Curl", "Hammer_Curls", "Triceps_Pushdown", "Standing_Dumbbell_Triceps_Extension", "Bench_Dips",
+  "Crunches", "Cable_Crunch", "Dead_Bug", "Plank", "Barbell_Hip_Thrust", "Butt_Lift_Bridge", "Single_Leg_Glute_Bridge",
+  "Leg_Press", "Barbell_Squat", "Leg_Extensions", "Dumbbell_Lunges", "Bodyweight_Squat", "Bodyweight_Walking_Lunge",
+  "Lying_Leg_Curls", "Seated_Leg_Curl", "Stiff-Legged_Dumbbell_Deadlift", "Romanian_Deadlift",
+  "Standing_Calf_Raises", "Seated_Calf_Raise", "Standing_Dumbbell_Calf_Raise", "Thigh_Abductor", "Thigh_Adductor"].filter(id => exMap.has(id));
+const wantsMass = () => !!db.profile?.goals?.massa;
+const setsIn = d => d.items.reduce((a, x) => a + (exById(x.ex)?.kind === "c" ? x.sets : 0), 0);
+// quanto manca alla scheda per l'obiettivo: 0 = niente
+function shortfall(days) {
+  const { sets, groups } = volume(days);
+  if (wantsMass()) return MAJOR.reduce((a, m) => a + Math.max(0, 10 - sets[m]), 0);
+  return groups.reduce((a, f) => a + Math.max(0, 2 - f) * 10, 0) + MAJOR.filter(m => !sets[m]).length;
+}
+function missingNames(days) {
+  const { sets, groups } = volume(days);
+  if (wantsMass()) return MAJOR.filter(m => sets[m] < 10).map(m => MUSCLE_NAMES[m].toLowerCase());
+  const weak = BIG_GROUPS.filter((g, i) => groups[i] < 2);
+  const zero = MAJOR.filter(m => !sets[m] && !weak.some(g => g[1].includes(m)));
+  return [...weak.map(g => g[0].toLowerCase()), ...zero.map(m => MUSCLE_NAMES[m].toLowerCase())];
+}
+// sceglie un esercizio alla volta: quello che colma di più, nel giorno più adatto
+function suggestions_(gear, max = 6) {
+  const sim = db.gym.days.map(d => ({ ...d, items: d.items.slice() })), found = [];
+  const pool = POOL.map(exById).filter(GEARS[gear][1]);
+  while (found.length < max) {
+    const before = shortfall(sim), { sets, groups } = volume(sim);
+    let best = null;
+    for (const x of pool) {
+      sim.forEach((d, i) => {
+        if (d.items.some(o => o.ex === x.id) || setsIn(d) + 3 > 30) return;
+        // per variare: un muscolo principale una volta sola (nella salute, una volta per giorno)
+        if (found.some(f => exById(f.id).p[0] === x.p[0] && (wantsMass() || f.day === d.id))) return;
+        d.items.push({ ex: x.id, sets: 3 });
+        const gain = before - shortfall(sim);
+        d.items.pop();
+        if (gain <= 0) return;
+        // a parità: il giorno che allena già quei muscoli, meno pieno e con lo stesso attrezzo
+        const others = d.items.map(o => exById(o.ex)).filter(o => o?.kind === "c");
+        const near = others.length ? others.filter(o => o.p.some(m => BIG_GROUPS.some(g => g[1].includes(m) && g[1].includes(x.p[0])))).length / others.length : 0;
+        const rank = gain + near * 2 - setsIn(d) / 100 + (others.some(o => o.equip === x.equip) ? 0.3 : 0);
+        if (!best || rank > best.rank) best = { rank, i, x };
+      });
+    }
+    if (!best) break;
+    const { x, i } = best;
+    sim[i].items.push({ ex: x.id, sets: 3 });
+    // il motivo: i muscoli sotto le 10 serie, oppure i gruppi che salgono di frequenza
+    const after = volume(sim).groups;
+    const names = wantsMass() ? [...x.p, ...x.s].filter(m => MAJOR.includes(m) && sets[m] < 10).map(m => MUSCLE_NAMES[m])
+      : BIG_GROUPS.filter((g, n) => groups[n] < 2 && after[n] > groups[n]).map(g => g[0]);
+    const why = names.length ? `per ${names.slice(0, 3).join(", ").toLowerCase()}` : `per ${muscleText([...x.p, ...x.s].filter(m => !sets[m])).toLowerCase()}`;
+    found.push({ id: x.id, day: db.gym.days[i].id, sets: 3, reps: x.id === "Plank" ? "30-45 s" : x.p[0] === 9 || x.p[0] === 15 ? "12-15" : "8-12", why });
+  }
+  return { found, left: missingNames(sim) };
+}
+let localSug = [], aiSug = null;
+const sugRow = (s, src, i) => {
+  const x = exById(s.id), d = gymDay(s.day);
+  return `<div class="imp-row sug"><button class="link" data-act="gym-sug-info" data-id="${esc(s.id)}"><b>${esc(x.name)}</b><br><span class="mute">${s.sets} × ${esc(s.reps)} in «${esc(d.name)}», ${esc(s.why)}</span></button><button class="small" data-act="gym-sug-add" data-src="${src}" data-i="${i}">Aggiungi</button></div>`;
+};
+function suggestCard() {
+  const gear = GEARS[db.gym.gear] ? db.gym.gear : "all", missing = missingNames(db.gym.days);
+  const { found, left } = suggestions_(gear);
+  localSug = found;
+  const sessions = db.gym.days.reduce((a, d) => a + d.perWeek, 0);
+  const goal = wantsMass() ? "Per mettere massa, sotto le 10 serie a settimana" : "Da allenare di più (meno di 2 volte a settimana, o mai)";
+  if (aiSug) aiSug.list = aiSug.list.filter(s => gymDay(s.day) && exById(s.id));
+  return `<div class="card"><h2>Cosa aggiungere</h2>
+  ${missing.length ? `<p class="mute">${goal}: ${missing.join(", ")}.</p>` : `<p>La scheda copre già quello che serve per il tuo obiettivo.</p>`}
+  ${missing.length ? `<label>Attrezzi che hai<select id="gear">${Object.entries(GEARS).map(([k, [n]]) => `<option value="${k}" ${k === gear ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
+  ${found.map((s, i) => sugRow(s, "local", i)).join("")}
+  ${missing.length && left.length ? `<p class="mute">${found.length ? "Anche con questi resterebbero scoperti" : "Non riesco a coprire"}: ${left.join(", ")}. ${sessions < 2 ? "Con un solo allenamento a settimana non si arriva a 2 volte: aggiungi un giorno o alza le volte a settimana." : "Servirebbero più serie o un allenamento in più."}</p>` : ""}
+  <label>Richieste per l'IA (facoltative)<input id="ainote" maxlength="200" placeholder="es. solo manubri, niente salti"></label>
+  <button class="wide" data-act="gym-sug-ai">✨ Fai suggerire all'IA</button>
+  <p class="mute">All'IA vanno la scheda, gli obiettivi, sesso, età e peso.</p>
+  <div id="sug-out">${aiSug ? `<p>${esc(aiSug.comment)}</p>${aiSug.list.map((s, i) => sugRow(s, "ai", i)).join("")}` : ""}</div></div>`;
+}
+function suggestPrompt(gear, note) {
+  const p = db.profile, { sets } = volume();
+  const plan = db.gym.days.map((d, i) => `Giorno ${i + 1} (${d.name}, ${d.perWeek} a settimana): ${d.items.map(x => { const e = exById(x.ex); return e ? `${e.en || e.name} ${e.kind === "k" ? `${x.minutes} min` : `${x.sets}x${x.reps}`}` : ""; }).join("; ") || "vuoto"}`).join("\n");
+  return `Sei un preparatore che completa la scheda di palestra di un adulto.
+Persona: ${p ? `sesso ${p.sex}, ${p.age} anni, ${p.weight} kg; obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ") || "stare in salute"}` : "dati non disponibili"}.
+Attrezzi disponibili: ${GEARS[gear][0]}.${note ? ` Richieste della persona: "${note}".` : ""}
+Scheda attuale:
+${plan}
+Serie a settimana per muscolo: ${MUSCLE_IDS.map((m, i) => `${m} ${sets[i]}`).join(", ")}.
+Riferimenti: ogni grande gruppo muscolare almeno 2 volte a settimana; per la massa circa 10 serie per muscolo a settimana.
+Proponi al massimo 6 esercizi da aggiungere per colmare ciò che manca, con equilibrio fra spinta e trazione e giornate non troppo lunghe. Se non manca niente, lascia la lista vuota.
+"catalogo" è il nome ESATTO di una voce dell'elenco. "giorno" è il numero del giorno. Non dare consigli medici: se le richieste citano dolori o infortuni, proponi con prudenza e invita a sentire un professionista.
+Elenco: ${EXERCISES.filter(r => r[4] === "c" && GEARS[gear][1](exById(r[0]))).map(r => r[2]).join(" | ")}
+Rispondi SOLO con JSON: {"commento":"massimo 3 frasi in italiano","esercizi":[{"catalogo":"","giorno":1,"serie":3,"ripetizioni":"8-12","motivo":"breve, in italiano"}]}`;
+}
+async function askSuggestions() {
+  const gear = GEARS[db.gym.gear] ? db.gym.gear : "all";
+  const data = await aiCall(db.ai, suggestPrompt(gear, $("#ainote").value.trim()));
+  const byEn = new Map(EXERCISES.map(r => [r[2].toLowerCase(), r[0]]));
+  const list = (Array.isArray(data.esercizi) ? data.esercizi : []).slice(0, 6).map(a => {
+    const id = byEn.get(String(a.catalogo || "").toLowerCase()), d = db.gym.days[Math.round(Number(a.giorno)) - 1] || db.gym.days[0];
+    return id && { id, day: d.id, sets: clamp(Math.round(Number(a.serie)) || 3, 1, 8, 3), reps: String(a.ripetizioni || "8-12").slice(0, 20), why: String(a.motivo || "").slice(0, 120) };
+  }).filter(Boolean);
+  aiSug = { comment: String(data.commento || (list.length ? "" : "L'IA non ha proposto esercizi.")).slice(0, 500), list };
+  if (tab === "gym" && gymSeg === "muscles") render();
 }
 
 // ---------- catalogo ----------
@@ -215,11 +332,12 @@ function dialogInfo(id, back) {
   const own = id.startsWith("c_");
   const photos = x.imgs ? `<div class="ex-photos">${[0, 1].slice(0, x.imgs).map(n => `<img class="pimg" alt="${n ? "Fine" : "Inizio"} del movimento" src="${esc(IMG_BASE + encodeURI(x.id))}/${n}.jpg">`).join("")}</div>` : "";
   openDialog(`<h2>${esc(x.name)}</h2>${x.en ? `<p class="mute">In inglese: ${esc(x.en)}</p>` : ""}${photos}
+  ${exerciseMap(x)}
   <p><b>Principali:</b> ${esc(muscleText(x.p)) || "nessuno"}${x.s.length ? `<br><b>Aiutano:</b> ${esc(muscleText(x.s))}` : ""}</p>
   <p><b>${EQUIP_NAMES[x.equip]}.</b> ${EQUIP_INFO[x.equip] || ""}</p>
   ${["mach", "bar", "db", "cable"].includes(x.equip) ? `<p class="mute">Macchine e pesi liberi nella maggior parte delle persone danno risultati simili (ACSM 2026): scegli quello che fai volentieri e senza dolore.</p>` : ""}
   ${db.gym.days.length && !back ? `<button class="primary wide" data-act="gym-to-day" data-id="${esc(id)}">Aggiungi alla scheda</button>` : ""}
-  ${back ? `<button class="wide" data-act="gym-back">Torna indietro</button>` : ""}
+  ${back && back !== closeDialog ? `<button class="wide" data-act="gym-back">Torna indietro</button>` : ""}
   ${own ? `<button class="wide" data-act="gym-custom" data-id="${esc(id)}">Modifica</button>` : `<div id="how">${instructionsHtml(id)}</div>`}`);
   infoBack = back || null;
   if (!own && !db.gym.tr[id]) loadInstructions();
@@ -365,7 +483,7 @@ function saveImport(mode) {
     });
     if (items.length) db.gym.days.push({ id: uid(), name: d.name, perWeek: d.perWeek, minutes: null, effort: 0, items });
   }
-  imp = null; gymSeg = "plan"; save(); closeDialog(); render(); toast("Scheda salvata.");
+  imp = null; aiSug = null; gymSeg = "plan"; save(); closeDialog(); render(); toast("Scheda salvata.");
 }
 
 // controllo dei dati di un backup
@@ -466,6 +584,14 @@ Object.assign(actions, {
     if ($("#how") && infoId === id) $("#how").innerHTML = instructionsHtml(id);
   }),
   "gym-import": dialogImport,
+  "gym-sug-info": el => dialogInfo(el.dataset.id, closeDialog),
+  "gym-sug-add": el => {
+    const ai = el.dataset.src === "ai", s = (ai ? aiSug.list : localSug)[+el.dataset.i], d = gymDay(s.day);
+    d.items.push({ id: uid(), ex: s.id, sets: s.sets, reps: s.reps, kg: null, rest: 90, minutes: null, note: "" });
+    if (ai) aiSug.list.splice(+el.dataset.i, 1);
+    save(); render(); toast(`Aggiunto a «${d.name}».`);
+  },
+  "gym-sug-ai": el => runAI(el, askSuggestions),
   "gym-analyze": el => runAI(el, analyzeImport),
   "gym-imp-change": el => {
     syncReview();
@@ -483,6 +609,7 @@ document.addEventListener("change", async ev => {
   const el = ev.target;
   if (el.id === "gm" || el.id === "ge") { catFilter[el.id === "gm" ? "m" : "e"] = el.value; catShown = 30; $("#cat-out").innerHTML = catalogRows(); }
   if (el.id === "gfile") try { await addImportFiles(el.files); } catch (e) { toast(e.message); el.value = ""; }
+  if (el.id === "gear") { db.gym.gear = el.value; aiSug = null; save(); render(); }
   if (el.id === "gym-on") { db.gymOn = el.checked; save(); applyGym(); render(); }
 });
 

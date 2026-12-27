@@ -96,7 +96,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "2.4";
+const VERSION = "2.5";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#0a62c4"], coquette: ["Rosa coquette", "#f7a8c2"], etereo: ["Ethereal Pink", "#c9609c"] };
 // decorazioni in movimento, per i temi che le hanno
 const els = (cls, names, inner = "") => names.map(n => `<i class="${cls} ${n}">${inner}</i>`).join("");
