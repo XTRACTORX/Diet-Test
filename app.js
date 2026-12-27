@@ -10,7 +10,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const MEALS = ["Colazione", "Pranzo", "Cena", "Spuntino"];
 
 // ---------- dati ----------
-const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], waterOn: false, ai: { provider: "gemini", key: "", model: "", base: "" } };
+const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], waterOn: false, gymOn: false, gym: { days: [], custom: [], tr: {} }, ai: { provider: "gemini", key: "", model: "", base: "" } };
 let db = load();
 function load() {
   try {
@@ -96,7 +96,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "2.3";
+const VERSION = "2.4";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#0a62c4"], coquette: ["Rosa coquette", "#f7a8c2"], etereo: ["Ethereal Pink", "#c9609c"] };
 // decorazioni in movimento, per i temi che le hanno
 const els = (cls, names, inner = "") => names.map(n => `<i class="${cls} ${n}">${inner}</i>`).join("");
@@ -126,9 +126,9 @@ function openDialog(html) {
 const closeDialog = () => $("#dlg").close();
 function render() {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
-  const titles = { day: current === today() ? "Oggi" : nice(current), week: "Andamento", foods: "Cibi", profile: "La mia scheda", settings: "Opzioni" };
+  const titles = { day: current === today() ? "Oggi" : nice(current), week: "Andamento", foods: "Cibi", gym: "Palestra", profile: "La mia scheda", settings: "Opzioni" };
   $("#title").textContent = titles[tab];
-  $("#view").innerHTML = { day: viewDay, week: viewWeek, foods: viewFoods, profile: viewProfile, settings: viewSettings }[tab]();
+  $("#view").innerHTML = { day: viewDay, week: viewWeek, foods: viewFoods, gym: () => viewGym(), profile: viewProfile, settings: viewSettings }[tab]();
   if (tab === "foods") renderFoodList("");
 }
 
@@ -277,11 +277,11 @@ function dialogAI(kind) {
   <p class="mute">Foto e testo vengono inviati al servizio di IA scelto nelle Opzioni.</p>
   <div id="ai-out"></div>`);
 }
-function readImage(file) {
+function readImage(file, max = 1024) {
   return new Promise((resolve, reject) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
-      const s = Math.min(1, 1024 / Math.max(img.width, img.height));
+      const s = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement("canvas");
       c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
@@ -410,6 +410,8 @@ function viewSettings() {
   return `<div class="card"><h2>Tema</h2><div class="themes">${Object.entries(THEMES).map(([k, [n]]) =>
     `<button data-act="theme" data-theme-id="${k}" class="${k === theme ? "on" : ""}" aria-pressed="${k === theme}"><i class="sw-${k}"></i>${n}</button>`).join("")}</div>
   ${FX[theme] ? `<label class="check"><input type="checkbox" id="anim" ${db.animations !== false ? "checked" : ""}>${FX[theme].label}</label>` : ""}</div>
+  <div class="card"><h2>Palestra</h2><label class="check"><input type="checkbox" id="gym-on" ${db.gymOn ? "checked" : ""}>Mostra la sezione Palestra</label>
+  <p class="mute">La tua scheda di allenamento, i muscoli che copre e il catalogo degli esercizi.</p></div>
   <div class="card"><h2>Acqua</h2><label class="check"><input type="checkbox" id="water-on" ${db.waterOn ? "checked" : ""}>Voglio segnare l'acqua che bevo</label>
   <p class="mute">È facoltativo. Anche senza, l'app stima l'acqua contenuta in cibi e bevande del diario.</p></div>
   <div class="card"><h2>Intelligenza artificiale</h2>
@@ -458,9 +460,10 @@ async function importData(file) {
     if (!(data.meals || []).every(m => typeof m.name === "string" && m.items.every(item))) throw 0;
     if (!(data.weights || []).every(w => /^\d{4}-\d\d-\d\d$/.test(w.date) && typeof w.kg === "number" && (w.waist === undefined || typeof w.waist === "number"))) throw 0;
     if (!(data.hidden || []).every(h => typeof h === "string")) throw 0;
+    if (!validGym(data.gym)) throw 0;
     if (!confirm("Sostituire i dati di questo telefono con quelli del backup?")) return;
     db = migrate({ ...structuredClone(DEFAULT), ...data, ai: db.ai, aiSaved: db.aiSaved, bridge: db.bridge }, true);
-    save(); applyTheme(); render(); toast("Backup importato.");
+    save(); applyTheme(); applyGym(); render(); toast("Backup importato.");
   } catch { toast("Questo file non è un backup valido."); }
 }
 

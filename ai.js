@@ -11,11 +11,12 @@ async function aiCall(cfg, prompt, imageDataUrl) {
   const model = cfg.model || preset.model;
   const base = (cfg.base || preset.base).replace(/\/+$/, "");
   let url, headers, body;
+  const files = [].concat(imageDataUrl || []).filter(Boolean);
 
   if (cfg.provider === "gemini") {
     const parts = [{ text: prompt }];
-    if (imageDataUrl) {
-      const [meta, data] = imageDataUrl.split(",");
+    for (const file of files) {
+      const [meta, data] = file.split(",");
       parts.push({ inline_data: { mime_type: meta.slice(5, meta.indexOf(";")), data } });
     }
     url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
@@ -23,8 +24,8 @@ async function aiCall(cfg, prompt, imageDataUrl) {
     body = { contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json" } };
   } else {
     if (!model) throw new Error("Scrivi il nome del modello in Opzioni.");
-    const content = imageDataUrl
-      ? [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageDataUrl } }]
+    const content = files.length
+      ? [{ type: "text", text: prompt }, ...files.map(url => ({ type: "image_url", image_url: { url } }))]
       : prompt;
     url = `${base}/chat/completions`;
     headers = { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` };

@@ -40,6 +40,16 @@ Il piano gratuito ha limiti di utilizzo e Google può usare foto e testi inviati
 - **Acqua (facoltativa):** si attiva in Opzioni. Anche spenta, il diario mostra l'acqua stimata di cibi e bevande.
 - **Backup:** dopo qualche giorno di uso l'app ti ricorda di esportare i dati, al massimo ogni due settimane.
 
+## Palestra (facoltativa)
+Si attiva in Opzioni → Palestra e compare una voce nella barra in basso.
+- **Scheda:** importala con l'IA da foto, PDF (solo con Gemini) o testo incollato, controlla e salva; oppure scrivila a mano.
+- **Muscoli:** serie a settimana per muscolo (1 per il principale, mezza per chi aiuta). Riferimenti: tutti i grandi gruppi
+  almeno 2 volte a settimana (OMS); circa 10 serie per muscolo per la crescita (ACSM 2026).
+- **Calorie:** stima da tabelle MET (Compendium of Physical Activities 2024) con il tuo peso, riposo compreso.
+  Non vengono aggiunte a quelle del giorno, perché il livello di attività le conta già.
+- **Esercizi:** 897, da free-exercise-db (pubblico dominio). Nomi tradotti in italiano; istruzioni in inglese,
+  traducibili con l'IA una alla volta. Le foto richiedono internet.
+
 ## Se la ricerca per nome non risponde
 Open Food Facts spesso la blocca alle app nel browser. Il codice a barre funziona lo stesso.
 Per attivare la ricerca (gratis, vale per tutti e due):
@@ -66,4 +76,5 @@ Per attivare la ricerca (gratis, vale per tutti e due):
   o stimata. Il pane carasau ha valori approssimativi.
 - **Prodotti confezionati:** dati di Open Food Facts (openfoodfacts.org, licenza ODbL), inseriti da volontari.
 - **Lettore di codici:** ZXing (licenza Apache 2.0).
+- **Versione 2.4:** file nuovi `exercises.js`, `exercises-en.json`, `gym.js`: caricali insieme agli altri.
 - **Aggiornamenti:** ricarica i file modificati nello stesso repository; l'app si aggiorna alla riapertura.
