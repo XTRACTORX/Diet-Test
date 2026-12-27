@@ -96,16 +96,20 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "2.1";
-const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#0a62c4"], coquette: ["Rosa coquette", "#f7a8c2"] };
+const VERSION = "2.3";
+const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#0a62c4"], coquette: ["Rosa coquette", "#f7a8c2"], etereo: ["Ethereal Pink", "#c9609c"] };
+// decorazioni in movimento, per i temi che le hanno
+const els = (cls, names, inner = "") => names.map(n => `<i class="${cls} ${n}">${inner}</i>`).join("");
+const FX = {
+  aero: { label: "Pesciolini e bolle in movimento", html: els("fish", ["one", "two", "three"], "<b></b>") + els("soap", ["s1", "s2", "s3", "s4"]) },
+  etereo: { label: "Petali e farfalle in movimento", html: els("petal", ["p1", "p2", "p3", "p4", "p5", "p6"]) + els("fly", ["one", "two"], "<b></b>") + els("spark", ["k1", "k2", "k3", "k4"]) },
+};
 function applyTheme() {
   const t = THEMES[db.theme] ? db.theme : "default";
   document.documentElement.dataset.theme = t;
   $('meta[name="theme-color"]').content = THEMES[t][1];
-  // pesciolini e bolle: esistono solo nel tema Aero, e solo se non spenti
   $("#fx")?.remove();
-  if (t === "aero" && db.animations !== false) document.body.insertAdjacentHTML("beforeend",
-    `<div id="fx" aria-hidden="true"><i class="fish"><b></b></i><i class="fish two"><b></b></i><i class="fish three"><b></b></i>${[1, 2, 3, 4].map(n => `<i class="soap s${n}"></i>`).join("")}</div>`);
+  if (FX[t] && db.animations !== false) document.body.insertAdjacentHTML("beforeend", `<div id="fx" aria-hidden="true">${FX[t].html}</div>`);
 }
 
 // ---------- interfaccia di base ----------
@@ -405,7 +409,7 @@ function viewSettings() {
   const theme = db.theme || "default";
   return `<div class="card"><h2>Tema</h2><div class="themes">${Object.entries(THEMES).map(([k, [n]]) =>
     `<button data-act="theme" data-theme-id="${k}" class="${k === theme ? "on" : ""}" aria-pressed="${k === theme}"><i class="sw-${k}"></i>${n}</button>`).join("")}</div>
-  ${theme === "aero" ? `<label class="check"><input type="checkbox" id="anim" ${db.animations !== false ? "checked" : ""}>Pesciolini e bolle in movimento</label>` : ""}</div>
+  ${FX[theme] ? `<label class="check"><input type="checkbox" id="anim" ${db.animations !== false ? "checked" : ""}>${FX[theme].label}</label>` : ""}</div>
   <div class="card"><h2>Acqua</h2><label class="check"><input type="checkbox" id="water-on" ${db.waterOn ? "checked" : ""}>Voglio segnare l'acqua che bevo</label>
   <p class="mute">È facoltativo. Anche senza, l'app stima l'acqua contenuta in cibi e bevande del diario.</p></div>
   <div class="card"><h2>Intelligenza artificiale</h2>
