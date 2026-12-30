@@ -5,6 +5,13 @@ const AI_PRESETS = {
   custom: { name: "Altro (compatibile OpenAI)", model: "", base: "https://openrouter.ai/api/v1" },
 };
 
+// livelli che ogni servizio accetta davvero; "" = quello predefinito
+const EFFORT_LEVELS = {
+  gemini: [["low", "Basso"], ["medium", "Medio"], ["high", "Alto"]],
+  deepseek: [["off", "Spento"], ["low", "Basso"], ["high", "Alto"], ["max", "Massimo"]],
+  custom: [["low", "Basso"], ["medium", "Medio"], ["high", "Alto"]],
+};
+
 async function aiCall(cfg, prompt, imageDataUrl) {
   if (!cfg?.key) throw new Error("Manca la API key: inseriscila in Opzioni.");
   const preset = AI_PRESETS[cfg.provider] || AI_PRESETS.gemini;
@@ -22,6 +29,7 @@ async function aiCall(cfg, prompt, imageDataUrl) {
     url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
     headers = { "Content-Type": "application/json", "x-goog-api-key": cfg.key };
     body = { contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json" } };
+    if (cfg.effort) body.generationConfig.thinkingConfig = { thinkingLevel: cfg.effort };
   } else {
     if (!model) throw new Error("Scrivi il nome del modello in Opzioni.");
     const content = files.length
@@ -31,15 +39,23 @@ async function aiCall(cfg, prompt, imageDataUrl) {
     headers = { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` };
     body = { model, messages: [{ role: "user", content }] };
     if (cfg.provider === "deepseek") {
-      const think = cfg.think || "high";
+      const think = cfg.effort || cfg.think || "high";
       body.thinking = { type: think === "off" ? "disabled" : "enabled" };
       if (think !== "off") body.reasoning_effort = think;
-    }
+    } else if (cfg.effort) body.reasoning_effort = cfg.effort;
   }
 
-  let res;
+  let res, ignored = false;
+  const send = () => fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout?.(240000) });
   try {
-    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout?.(240000) });
+    res = await send();
+    // alcuni modelli non accettano la scelta dell'impegno: si riprova senza
+    if (res.status === 400 && cfg.effort && cfg.provider !== "deepseek") {
+      delete body.generationConfig?.thinkingConfig;
+      delete body.reasoning_effort;
+      res = await send();
+      ignored = res.ok;
+    }
   } catch (err) {
     if (err.name === "TimeoutError") throw new Error("L'IA non ha risposto in tempo. Riprova.");
     throw new Error(cfg.provider === "deepseek" && base === AI_PRESETS.deepseek.base
@@ -56,7 +72,9 @@ async function aiCall(cfg, prompt, imageDataUrl) {
     ? (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("")
     : json.choices?.[0]?.message?.content || "";
   aiCall.reasoned = !!json.choices?.[0]?.message?.reasoning_content;
-  return parseJson(text);
+  const data = parseJson(text);
+  if (ignored && typeof toast === "function") toast("Questo modello non permette di scegliere l'impegno: ho usato quello predefinito.");
+  return data;
 }
 
 function parseJson(text) {

@@ -234,6 +234,7 @@ function suggestCard() {
   ${found.map((s, i) => sugRow(s, "local", i)).join("")}
   ${missing.length && left.length ? `<p class="mute">${found.length ? "Anche con questi resterebbero scoperti" : "Non riesco a coprire"}: ${left.join(", ")}. ${sessions < 2 ? "Con un solo allenamento a settimana non si arriva a 2 volte: aggiungi un giorno o alza le volte a settimana." : "Servirebbero più serie o un allenamento in più."}</p>` : ""}
   <label>Richieste per l'IA (facoltative)<input id="ainote" maxlength="200" placeholder="es. solo manubri, niente salti"></label>
+  ${effortSelect("gym-sug")}
   <button class="wide" data-act="gym-sug-ai">✨ Fai suggerire all'IA</button>
   <p class="mute">All'IA vanno la scheda, gli obiettivi, sesso, età e peso.</p>
   <div id="sug-out">${aiSug ? `<p>${esc(aiSug.comment)}</p>${aiSug.list.map((s, i) => sugRow(s, "ai", i)).join("")}` : ""}</div></div>`;
@@ -255,7 +256,7 @@ Rispondi SOLO con JSON: {"commento":"massimo 3 frasi in italiano","esercizi":[{"
 }
 async function askSuggestions() {
   const gear = GEARS[db.gym.gear] ? db.gym.gear : "all";
-  const data = await aiCall(db.ai, suggestPrompt(gear, $("#ainote").value.trim()));
+  const data = await aiCall(aiCfg("gym-sug"), suggestPrompt(gear, $("#ainote").value.trim()));
   const byEn = new Map(EXERCISES.map(r => [r[2].toLowerCase(), r[0]]));
   const list = (Array.isArray(data.esercizi) ? data.esercizi : []).slice(0, 6).map(a => {
     const id = byEn.get(String(a.catalogo || "").toLowerCase()), d = db.gym.days[Math.round(Number(a.giorno)) - 1] || db.gym.days[0];
@@ -312,18 +313,28 @@ function catalogRows() {
 }
 
 // ---------- scheda di un esercizio ----------
-let enText = null, infoId = "";
+let howText = {}, infoId = "";
+const howLang = () => db.howLang === "en" ? "en" : "it";
 function instructionsHtml(id) {
-  const ita = db.gym.tr[id], steps = ita || enText?.[id];
-  if (!steps) return enText ? "" : `<p class="mute">Carico le istruzioni…</p>`;
+  const lang = howLang(), all = howText[lang];
+  const pick = `<div class="row seg lang" role="group" aria-label="Lingua delle istruzioni">${[["it", "Italiano"], ["en", "English"]].map(([k, n]) =>
+    `<button data-act="how-lang" data-l="${k}" class="${k === lang ? "on" : ""}" aria-pressed="${k === lang}">${n}</button>`).join("")}</div>`;
+  if (all === undefined) return `<p class="mute">Carico le istruzioni…</p>`;
+  if (all === null) return pick + `<p class="mute">Istruzioni non disponibili senza connessione.</p>`;
+  // la traduzione non copre ancora tutti gli esercizi: dove manca resta l'inglese
+  const missing = lang === "it" && !all[id]?.length && howText.en?.[id]?.length;
+  const steps = missing ? howText.en[id] : all[id] || [];
   if (!steps.length) return "";
-  return `<h3>Come si fa</h3><ol class="steps">${steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>` +
-    (ita ? `<p class="mute">Tradotto dall'IA.</p>` : `<button class="wide" data-act="gym-translate">✨ Traduci con l'IA</button><div id="ai-out"></div>`);
+  return `<h3>${lang === "en" ? "How to do it" : "Come si fa"}</h3>${pick}${missing ? `<p class="mute">Questo esercizio non è ancora tradotto: per ora è in inglese.</p>` : ""}<ol class="steps" lang="${missing ? "en" : lang}">${steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>`;
 }
 async function loadInstructions() {
-  if (!enText) try { enText = await (await fetch("exercises-en.json")).json(); } catch { enText = null; }
+  const lang = howLang();
+  for (const l of lang === "it" ? ["en", "it"] : ["en"]) if (!howText[l]) try {
+    const res = await fetch(`exercises-${l}.json`);
+    howText[l] = res.ok ? await res.json() : null;
+  } catch { howText[l] = null; }
   const box = $("#how");
-  if (box) box.innerHTML = enText || db.gym.tr[infoId] ? instructionsHtml(infoId) : `<p class="mute">Istruzioni non disponibili senza connessione.</p>`;
+  if (box) box.innerHTML = instructionsHtml(infoId);
 }
 function dialogInfo(id, back) {
   const x = exById(id);
@@ -340,7 +351,7 @@ function dialogInfo(id, back) {
   ${back && back !== closeDialog ? `<button class="wide" data-act="gym-back">Torna indietro</button>` : ""}
   ${own ? `<button class="wide" data-act="gym-custom" data-id="${esc(id)}">Modifica</button>` : `<div id="how">${instructionsHtml(id)}</div>`}`);
   infoBack = back || null;
-  if (!own && !db.gym.tr[id]) loadInstructions();
+  if (!own) loadInstructions();
 }
 let infoBack = null;
 
@@ -388,6 +399,7 @@ function dialogCustom(x, name) {
   <label>Nome<input id="cname" maxlength="60" value="${esc(x?.name || name || "")}"></label>
   <label>Attrezzo<select id="cequip">${Object.entries(EQUIP_NAMES).map(([k, n]) => `<option value="${k}" ${k === (x?.equip || "mach") ? "selected" : ""}>${n}</option>`).join("")}</select></label>
   <label>Tipo<select id="ckind">${[["c", "Forza"], ["k", "Cardio"], ["s", "Allungamento"]].map(([k, n]) => `<option value="${k}" ${k === (x?.kind || "c") ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+  ${effortSelect("gym-muscles")}
   <button class="wide" data-act="gym-custom-ai">✨ Trova i muscoli con l'IA</button><div id="ai-out"></div>
   <h3>Muscoli principali</h3>${boxes("cp", x?.p || [])}
   <h3>Muscoli che aiutano</h3>${boxes("cs", x?.s || [])}
@@ -407,6 +419,7 @@ function dialogImport() {
   openDialog(`<h2>Importa la scheda</h2>
   <label>Foto o PDF della scheda (anche più di uno)<input id="gfile" type="file" accept="image/*,application/pdf" multiple></label><p class="mute" id="gfiles"></p>
   <label>Oppure incolla il testo<textarea id="gtext" rows="4" placeholder="es. Lunedì: panca piana 4x8, lat machine 3x10…"></textarea></label>
+  ${effortSelect("gym-import")}
   <button class="primary wide" data-act="gym-analyze">Leggi la scheda</button>
   <p class="mute">Quello che carichi va al servizio di IA scelto nelle Opzioni. Il PDF funziona con Gemini. Prima di salvare controlli tutto.</p><div id="ai-out"></div>`);
 }
@@ -435,7 +448,7 @@ async function analyzeImport() {
   const text = $("#gtext").value.trim().slice(0, 6000);
   if (!impFiles.length && !text) throw new Error("Scegli una foto, un PDF, oppure incolla il testo.");
   if (impFiles.some(f => f.pdf) && db.ai.provider !== "gemini") throw new Error("Il PDF funziona solo con Gemini: fai una foto della scheda, oppure cambia servizio nelle Opzioni.");
-  const data = await aiCall(db.ai, importPrompt(text), impFiles.map(f => f.url));
+  const data = await aiCall(aiCfg("gym-import"), importPrompt(text), impFiles.map(f => f.url));
   const byEn = new Map(EXERCISES.map(r => [r[2].toLowerCase(), r[0]]));
   const str = (v, n) => v == null ? "" : String(v).slice(0, n);
   const days = (Array.isArray(data.giorni) ? data.giorni : []).slice(0, 10).map((d, i) => ({
@@ -553,7 +566,7 @@ Object.assign(actions, {
   "gym-custom-ai": el => runAI(el, async () => {
     const name = $("#cname").value.trim();
     if (!name) throw new Error("Scrivi prima il nome dell'esercizio.");
-    const data = await aiCall(db.ai, `Esercizio di palestra: "${name}", attrezzo: ${EQUIP_NAMES[$("#cequip").value]}. Quali muscoli allena? Valori ammessi: ${MUSCLE_IDS.join(", ")}. Rispondi SOLO con JSON: {"primari":[],"secondari":[]}`);
+    const data = await aiCall(aiCfg("gym-muscles"), `Esercizio di palestra: "${name}", attrezzo: ${EQUIP_NAMES[$("#cequip").value]}. Quali muscoli allena? Valori ammessi: ${MUSCLE_IDS.join(", ")}. Rispondi SOLO con JSON: {"primari":[],"secondari":[]}`);
     const p = muscleIdx(data.primari), s = muscleIdx(data.secondari);
     document.querySelectorAll("[data-cp]").forEach(c => c.checked = p.includes(+c.dataset.cp));
     document.querySelectorAll("[data-cs]").forEach(c => c.checked = s.includes(+c.dataset.cs) && !p.includes(+c.dataset.cs));
@@ -576,13 +589,11 @@ Object.assign(actions, {
     db.gym.days.forEach(d => d.items = d.items.filter(x => x.ex !== customDraft.id));
     save(); closeDialog(); render();
   },
-  "gym-translate": el => runAI(el, async () => {
-    const id = infoId, steps = enText[id];
-    const data = await aiCall(db.ai, `Traduci in italiano queste istruzioni di un esercizio di palestra, una voce per una, senza aggiungere nulla. ${JSON.stringify(steps)} Rispondi SOLO con JSON: {"passi":["..."]}`);
-    if (!Array.isArray(data.passi) || !data.passi.length) throw new Error("Traduzione non riuscita. Riprova.");
-    db.gym.tr[id] = data.passi.slice(0, 20).map(s => String(s).slice(0, 600)); save();
-    if ($("#how") && infoId === id) $("#how").innerHTML = instructionsHtml(id);
-  }),
+  "how-lang": el => {
+    db.howLang = el.dataset.l; save();
+    $("#how").innerHTML = instructionsHtml(infoId);
+    loadInstructions();
+  },
   "gym-import": dialogImport,
   "gym-sug-info": el => dialogInfo(el.dataset.id, closeDialog),
   "gym-sug-add": el => {

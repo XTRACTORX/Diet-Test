@@ -51,8 +51,14 @@ Si attiva in Opzioni → Palestra e compare una voce nella barra in basso.
   che hai; in più puoi chiedere all'IA.
 - **Calorie:** stima da tabelle MET (Compendium of Physical Activities 2024) con il tuo peso, riposo compreso.
   Non vengono aggiunte a quelle del giorno, perché il livello di attività le conta già.
-- **Esercizi:** 897, da free-exercise-db (pubblico dominio). Nomi tradotti in italiano; istruzioni in inglese,
-  traducibili con l'IA una alla volta. Le foto richiedono internet.
+- **Esercizi:** 897, da free-exercise-db (pubblico dominio). Nomi tradotti in italiano. Istruzioni
+  in italiano per 337 esercizi (compresi i più comuni), senza usare l'IA; gli altri per ora sono in inglese.
+  Il tasto Italiano/English sopra le istruzioni cambia lingua. Le foto richiedono internet.
+
+## Impegno IA
+Accanto a ogni richiesta all'IA c'è "🧠 Impegno IA": vale solo per quella funzione e viene ricordato.
+"Predefinito" lascia decidere al modello (con DeepSeek usa il valore scelto nelle Opzioni). Più impegno di solito
+significa risposte più lente e più consumo. Se un modello non accetta la scelta, l'app riprova senza e ti avvisa.
 
 ## Se la ricerca per nome non risponde
 Open Food Facts spesso la blocca alle app nel browser. Il codice a barre funziona lo stesso.
@@ -80,5 +86,5 @@ Per attivare la ricerca (gratis, vale per tutti e due):
   o stimata. Il pane carasau ha valori approssimativi.
 - **Prodotti confezionati:** dati di Open Food Facts (openfoodfacts.org, licenza ODbL), inseriti da volontari.
 - **Lettore di codici:** ZXing (licenza Apache 2.0).
-- **Versione 2.5:** dalla 2.3 in poi ci sono tre file in più (`exercises.js`, `exercises-en.json`, `gym.js`).
+- **Versione 2.6:** c'è un file nuovo, `exercises-it.json`: va caricato insieme agli altri.
 - **Aggiornamenti:** ricarica i file modificati nello stesso repository; l'app si aggiorna alla riapertura.

@@ -10,7 +10,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const MEALS = ["Colazione", "Pranzo", "Cena", "Spuntino"];
 
 // ---------- dati ----------
-const DEFAULT = { profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], waterOn: false, gymOn: false, gym: { days: [], custom: [], tr: {} }, ai: { provider: "gemini", key: "", model: "", base: "" } };
+const DEFAULT = { effort: {}, howLang: "it", profile: null, overrides: {}, days: {}, custom: [], meals: [], weights: [], hidden: [], waterOn: false, gymOn: false, gym: { days: [], custom: [], tr: {} }, ai: { provider: "gemini", key: "", model: "", base: "" } };
 let db = load();
 function load() {
   try {
@@ -96,7 +96,7 @@ function search(q) {
 }
 
 // ---------- temi ----------
-const VERSION = "2.5";
+const VERSION = "2.6";
 const THEMES = { default: ["Classico", "#1f6f50"], aero: ["Frutiger Aero", "#0a62c4"], coquette: ["Rosa coquette", "#f7a8c2"], etereo: ["Ethereal Pink", "#c9609c"] };
 // decorazioni in movimento, per i temi che le hanno
 const els = (cls, names, inner = "") => names.map(n => `<i class="${cls} ${n}">${inner}</i>`).join("");
@@ -273,6 +273,7 @@ function dialogAI(kind) {
   openDialog(`<h2>${vision ? "Foto del piatto" : "Descrivi cosa hai mangiato"}</h2>
   ${vision ? `<label>Scatta o scegli una foto<input id="file" type="file" accept="image/*"></label><div id="preview"></div><label>Nota (facoltativa)<input id="desc" placeholder="es. cotto con un cucchiaio d'olio"></label>`
     : `<textarea id="desc" rows="3" placeholder="es. 80 g di pasta al pomodoro e una mela"></textarea>`}
+  ${effortSelect(vision ? "photo" : "text")}
   <button class="primary wide" data-act="ai-run" data-kind="${kind}">Analizza</button>
   <p class="mute">Foto e testo vengono inviati al servizio di IA scelto nelle Opzioni.</p>
   <div id="ai-out"></div>`);
@@ -292,6 +293,17 @@ function readImage(file, max = 1024) {
     img.src = url;
   });
 }
+// impegno scelto per la singola richiesta, ricordato per ogni servizio
+const effortOf = task => {
+  const v = db.effort?.[db.ai.provider]?.[task];
+  return EFFORT_LEVELS[db.ai.provider]?.some(([k]) => k === v) ? v : "";
+};
+const aiCfg = task => ({ ...db.ai, effort: effortOf(task) });
+function effortSelect(task) {
+  const levels = EFFORT_LEVELS[db.ai.provider] || EFFORT_LEVELS.gemini, now = effortOf(task);
+  const base = db.ai.provider === "deepseek" ? ` (${levels.find(([k]) => k === (db.ai.think || "high"))?.[1]})` : "";
+  return `<label class="eff"><span>🧠 Impegno IA</span><select data-eff="${task}"><option value="">Predefinito${base}</option>${levels.map(([k, n]) => `<option value="${k}" ${k === now ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
+}
 async function runAI(btn, work) {
   if (busy) return;
   busy = true; btn.disabled = true; const label = btn.textContent; btn.textContent = "Attendo l'IA…";
@@ -304,7 +316,7 @@ async function analyzeMeal(kind) {
   if (kind === "photo" && !photo) throw new Error("Prima scegli una foto.");
   if (kind === "text" && !desc) throw new Error("Scrivi cosa hai mangiato.");
   const all = catalog();
-  const data = await aiCall(db.ai, mealPrompt(desc, all.map(f => f.name)), kind === "photo" ? photo : null);
+  const data = await aiCall(aiCfg(kind === "photo" ? "photo" : "text"), mealPrompt(desc, all.map(f => f.name)), kind === "photo" ? photo : null);
   proposals = (Array.isArray(data.alimenti) ? data.alimenti : []).slice(0, 20).map(a => {
     const match = a.catalogo && all.find(f => f.name === a.catalogo);
     return { name: match ? match.name : String(a.nome || "Alimento").slice(0, 60), grams: Math.min(Math.max(Number(a.grammi) || 100, 1), 3000),
@@ -332,7 +344,9 @@ function dialogFood(existing, prefill) {
   const field = n => `<label>${n.n} (${n.u})<input data-k="${n.k}" type="number" inputmode="decimal" step="any" min="0" value="${v(n.k)}"></label>`;
   openDialog(`<h2>${existing ? "Modifica cibo" : "Nuovo cibo"}</h2>
   <label>Nome<input id="fname" value="${esc(food?.name)}"></label>
+  ${effortSelect("food")}
   <button class="wide" data-act="ai-food">✨ Stima dal nome con l'IA</button>
+  ${effortSelect("label")}
   <label>📷 Oppure fotografa l'etichetta e la legge l'IA<input id="label-file" type="file" accept="image/*"></label><div id="ai-out"></div>
   <p class="mute">Valori per 100 g. Lascia vuoto ciò che non sai.</p>
   <div class="grid">${NUTRIENTS.filter(n => ["kcal", "prot", "carb", "fat"].includes(n.k)).map(field).join("")}</div>
@@ -380,6 +394,7 @@ function viewProfile() {
   <p class="mute">Il sale è il limite europeo e OMS (5 g al giorno). Frutta e verdura: almeno 400 g (OMS), patate escluse.</p>
   <p class="mute">Sono stime per adulti sani (riferimenti EFSA e OMS), non valide in gravidanza o allattamento. Con patologie o terapie, chiedi a un medico o dietista. Puoi modificare ogni numero.</p>
   <label>Note per l'IA (facoltative)<input id="notes" placeholder="es. vegetariano, corro 3 volte a settimana"></label>
+  ${effortSelect("targets")}
   <button class="wide" data-act="ai-targets">✨ Fai proporre all'IA</button><div id="ai-out"></div>
   <div class="grid">${NUTRIENTS.map(n => `<label>${n.n} (${n.u})${db.overrides[n.k] != null ? " ✎" : ""}<input data-t="${n.k}" type="number" inputmode="decimal" step="any" value="${toShown(n.k, t[n.k])}"></label>`).join("")}</div>
   <button class="primary wide" data-act="save-targets">Salva le modifiche</button>
@@ -393,7 +408,7 @@ function readProfile() {
 }
 let aiTargets = null;
 async function proposeTargets() {
-  const data = await aiCall(db.ai, targetsPrompt(db.profile, computeTargets(db.profile), $("#notes").value.trim()));
+  const data = await aiCall(aiCfg("targets"), targetsPrompt(db.profile, computeTargets(db.profile), $("#notes").value.trim()));
   aiTargets = sanitizeTargets(data.valori, db.profile);
   const now = targetsFor(db.profile, db.overrides);
   const changed = NUTRIENTS.filter(n => aiTargets[n.k] != null && Math.abs(aiTargets[n.k] - now[n.k]) > now[n.k] * 0.02);
@@ -422,7 +437,7 @@ function viewSettings() {
   <p class="mute">${{ gemini: "Chiave gratuita su aistudio.google.com. Nel piano gratuito Google può usare foto e testi inviati per migliorare i suoi prodotti.",
     deepseek: "A pagamento (ricarica su platform.deepseek.com). Di norma blocca le chiamate dal browser: serve il ponte gratuito descritto nelle istruzioni.",
     custom: "Qualsiasi servizio compatibile OpenAI che accetti chiamate dal browser, per esempio OpenRouter. Per le foto serve un modello che legga immagini." }[a.provider]}</p>
-  ${a.provider === "deepseek" ? `<label>Ragionamento<select id="think">${[["off", "Spento (più veloce ed economico)"], ["low", "Basso"], ["high", "Alto (predefinito)"], ["max", "Massimo (più lento e costoso)"]].map(([v, t]) => `<option value="${v}" ${v === (a.think || "high") ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
+  ${a.provider === "deepseek" ? `<label>Ragionamento predefinito<select id="think">${[["off", "Spento (più veloce ed economico)"], ["low", "Basso"], ["high", "Alto (predefinito)"], ["max", "Massimo (più lento e costoso)"]].map(([v, t]) => `<option value="${v}" ${v === (a.think || "high") ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
   <button class="primary wide" data-act="save-ai">Salva</button><button class="wide" data-act="test-ai">Prova il collegamento</button><div id="ai-out"></div></div>
   <div class="card"><h2>Ricerca prodotti</h2>
   <label>Indirizzo del ponte (facoltativo)<input id="bridge" type="url" value="${esc(db.bridge || "")}" placeholder="${esc(bridgeUrl() || "https://…workers.dev")}"></label>
@@ -513,7 +528,7 @@ const actions = {
   "ai-food": el => runAI(el, async () => {
     const name = $("#fname").value.trim();
     if (!name) throw new Error("Scrivi prima il nome del cibo.");
-    const data = await aiCall(db.ai, foodPrompt(name));
+    const data = await aiCall(aiCfg("food"), foodPrompt(name));
     setFields(toVector(data.per100));
     if (AI_GROUPS[data.gruppo]) $("#fgrp").value = AI_GROUPS[data.gruppo];
     pending.fromAI = true;
@@ -592,6 +607,7 @@ document.addEventListener("change", async ev => {
     catch (e) { toast(e.message); }
   }
   if (el.id === "import" && el.files[0]) importData(el.files[0]);
+  if (el.dataset.eff) { ((db.effort ||= {})[db.ai.provider] ||= {})[el.dataset.eff] = el.value; save(); }
   if (el.id === "anim") { db.animations = el.checked; save(); applyTheme(); }
   if (el.id === "water-on") { db.waterOn = el.checked; save(); render(); }
   // cambiando servizio si azzerano modello e indirizzo del precedente

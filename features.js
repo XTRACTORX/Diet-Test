@@ -44,6 +44,7 @@ function dialogEditMeal() {
   <label>Aggiungi un alimento<input id="mq" type="search" autocomplete="off" placeholder="cerca nel catalogo"></label>
   <ul class="list" id="mresults"></ul>
   <label>Oppure descrivilo all'IA<textarea id="mdesc" rows="2" placeholder="es. 200 g di yogurt greco, 40 g di avena e una banana"></textarea></label>
+  ${effortSelect("meal")}
   <button class="wide" data-act="meal-ai">✨ Aggiungi con l'IA</button><div id="ai-out"></div>
   <button class="primary wide" data-act="save-meal-draft">Salva il pasto</button>`);
 }
@@ -57,9 +58,9 @@ function syncDraft() {
   document.querySelectorAll("[data-mg]").forEach(i => { const g = num(i.value); if (g > 0) draft.items[+i.dataset.mg].grams = Math.min(g, 5000); });
 }
 // trasforma la risposta dell'IA in alimenti (dal catalogo quando corrispondono)
-async function itemsFromText(text) {
+async function itemsFromText(text, task) {
   const all = catalog();
-  const data = await aiCall(db.ai, mealPrompt(text, all.map(f => f.name)));
+  const data = await aiCall(aiCfg(task), mealPrompt(text, all.map(f => f.name)));
   return (Array.isArray(data.alimenti) ? data.alimenti : []).slice(0, 20).map(a => {
     const match = a.catalogo && all.find(f => f.name === a.catalogo);
     return { name: match ? match.name : String(a.nome || "Alimento").slice(0, 60), grams: Math.round(Math.min(Math.max(Number(a.grammi) || 100, 1), 3000)),
@@ -144,7 +145,7 @@ function weightCard() {
   const waists = list.filter(p => p.waist);
   if (waists.length > 1) { const d = waists[waists.length - 1].waist - waists[0].waist; html += `<p class="mute">Girovita: ${fmt(waists[waists.length - 1].waist)} cm (${d > 0 ? "+" : ""}${fmt(d)} cm dalla prima misura).</p>`; }
   if (db.profile && Math.abs(last.kg - db.profile.weight) >= 1) html += `<button class="wide" data-act="use-weight">Aggiorna la scheda a ${last.kg} kg</button>`;
-  if (ready()) html += `<button class="wide" data-act="ai-weight">✨ Chiedi un parere all'IA</button><div id="ai-out"></div>`;
+  if (ready()) html += `${effortSelect("weight")}<button class="wide" data-act="ai-weight">✨ Chiedi un parere all'IA</button><div id="ai-out"></div>`;
   html += `<details><summary>Ultime pesate</summary><ul class="list">${list.slice(-8).reverse().map(p => `<li><span>${nice(p.date)}: <b>${p.kg} kg</b>${p.waist ? `, vita ${p.waist} cm` : ""}</span><button class="small" data-act="del-weight" data-date="${p.date}">Elimina</button></li>`).join("")}</ul></details>`;
   return html + `</div>`;
 }
@@ -154,7 +155,7 @@ async function weightAdvice() {
   const logged = Object.keys(db.days).sort().filter(d => d >= addDays(today(), -14) && d < today() && db.days[d].entries.length && !looksPartial(d));
   const mean = logged.length ? Math.round(logged.reduce((a, d) => a + sumKcal(db.days[d].entries), 0) / logged.length) : null;
   const t = targetsFor(p, db.overrides);
-  const data = await aiCall(db.ai, `Adulto: sesso ${p.sex}, ${p.age} anni, ${p.height} cm, ${p.weight} kg in scheda, obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ")}.
+  const data = await aiCall(aiCfg("weight"), `Adulto: sesso ${p.sex}, ${p.age} anni, ${p.height} cm, ${p.weight} kg in scheda, obiettivi: ${Object.keys(p.goals || {}).filter(k => p.goals[k]).join(", ")}.
 Calorie obiettivo: ${Math.round(t.kcal)} (minimo consentito ${Math.round(energy(p).floor)}). Media registrata negli ultimi 14 giorni: ${mean ?? "nessun dato"} kcal su ${logged.length} giorni.
 Pesate (data, kg, girovita cm): ${list.map(w => `${w.date} ${w.kg}${w.waist ? " " + w.waist : ""}`).join("; ")}.
 Commenta l'andamento in modo sobrio e, solo se i dati bastano, proponi nuove calorie. Non sostituirti a un medico.
@@ -206,11 +207,12 @@ function dialogMissing() {
   ${list.length ? `<ul class="list">${list.map((s, i) => `<li data-act="pick-suggestion" data-i="${i}"><span>${esc(s.food.name)} <span class="mute">${s.grams} g, ${Math.round(s.food.per100[0] * s.grams / 100)} kcal${s.helps.length ? "<br>aiuta con " + s.helps.join(", ") : ""}</span></span><button class="small" data-act="hide-food" data-i="${i}">Non mi piace</button></li>`).join("")}</ul>` : ""}
   ${db.hidden.length ? `<button class="wide small" data-act="unhide">Ripristina i ${db.hidden.length} cibi nascosti</button>` : ""}
   <label>Preferenze per l'IA (facoltative)<input id="wish" placeholder="es. qualcosa di veloce, senza pesce"></label>
+  ${effortSelect("missing")}
   <button class="wide" data-act="ai-missing">✨ Chiedi un'idea all'IA</button><div id="ai-out"></div>`);
 }
 async function missingAdvice() {
   const { left } = computeSuggestions();
-  const data = await aiCall(db.ai, `Diario alimentare di un adulto. Calorie ancora disponibili oggi: ${Math.round(left)}. Nutrienti indietro: ${gaps.slice(0, 8).map(n => `${n.n} (manca ${Math.round(n.gap * 100)}%)`).join(", ") || "nessuno"}.
+  const data = await aiCall(aiCfg("missing"), `Diario alimentare di un adulto. Calorie ancora disponibili oggi: ${Math.round(left)}. Nutrienti indietro: ${gaps.slice(0, 8).map(n => `${n.n} (manca ${Math.round(n.gap * 100)}%)`).join(", ") || "nessuno"}.
 Già mangiato: ${day(current).entries.map(e => e.name).join(", ") || "nulla"}. Preferenze: "${$("#wish").value.trim() || "nessuna"}".
 Proponi fino a 3 spuntini o pasti semplici, facili da trovare in Italia, senza superare le calorie disponibili. Se le calorie sono finite, dillo senza insistere.
 Rispondi SOLO con JSON: {"idee":[{"titolo":"...","descrizione":"alimenti con grammi"}]}`);
@@ -532,7 +534,7 @@ function uniqueName(name) {
 // legge la tabella nutrizionale da una foto
 async function readLabel(file) {
   const image = await readImage(file);
-  const data = await aiCall(db.ai, `Leggi la tabella nutrizionale nella foto e riporta i valori PER 100 g o 100 ml (${UNITS_HINT}). Il sale va convertito in sodio: sodio mg = sale g × 400. null per ciò che non è scritto: non stimare.
+  const data = await aiCall(aiCfg("label"), `Leggi la tabella nutrizionale nella foto e riporta i valori PER 100 g o 100 ml (${UNITS_HINT}). Il sale va convertito in sodio: sodio mg = sale g × 400. null per ciò che non è scritto: non stimare.
 Rispondi SOLO con JSON: {"nome":"nome del prodotto se leggibile, altrimenti null","per100":{${NKEYS.map(k => `"${k}":null`).join(",")}}}`, image);
   const vec = toVector(data.per100);
   if (vec[0] == null) throw new Error("Non riesco a leggere le calorie: rifai la foto più nitida.");
@@ -563,7 +565,7 @@ Object.assign(actions, {
   "meal-ai": el => runAI(el, async () => {
     const text = $("#mdesc").value.trim();
     if (!text) throw new Error("Descrivi prima cosa c'è nel pasto.");
-    const items = await itemsFromText(text);
+    const items = await itemsFromText(text, "meal");
     if (!items.length) throw new Error("Non ho riconosciuto alimenti.");
     if (!$("#mname")) return;
     syncDraft(); draft.items.push(...items); dialogEditMeal();
@@ -734,6 +736,7 @@ function dialogRecipe(existing) {
   <label>Aggiungi un ingrediente<input id="rq" type="search" autocomplete="off" placeholder="cerca nel catalogo e nei tuoi cibi"></label>
   <ul class="list" id="rresults"></ul>
   <label>Oppure elencali all'IA<textarea id="rdesc" rows="2" placeholder="es. 400 g di macinato, 700 g di passata, 30 g di olio"></textarea></label>
+  ${effortSelect("recipe")}
   <button class="wide" data-act="recipe-ai">✨ Aggiungi con l'IA</button><div id="ai-out"></div>
   <label>Peso del piatto cotto in grammi (facoltativo)<input id="rcooked" type="number" inputmode="decimal" min="1" value="${recipe.cooked ?? ""}" placeholder="pesalo senza la pentola"></label>
   <p class="mute">Se lo lasci vuoto uso la somma degli ingredienti: per risotti, sughi ristretti e arrosti i valori per 100 g cambiano parecchio.</p>
@@ -764,7 +767,7 @@ Object.assign(actions, {
   "recipe-ai": el => runAI(el, async () => {
     const text = $("#rdesc").value.trim();
     if (!text) throw new Error("Scrivi prima gli ingredienti.");
-    const items = await itemsFromText(text);
+    const items = await itemsFromText(text, "recipe");
     if (!items.length) throw new Error("Non ho riconosciuto alimenti.");
     if (!$("#rname")) return;
     syncRecipe(); recipe.items.push(...items); dialogRecipe();

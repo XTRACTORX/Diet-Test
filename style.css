@@ -271,3 +271,9 @@ nav button{min-width:0;padding-left:0;padding-right:0}
 .ex-map{margin:10px 0}.ex-map .body-map{max-width:260px;margin:0 auto}
 .sug button.link{flex:1;min-width:0;background:none;border:0;box-shadow:none;padding:4px 0;text-align:left;border-radius:0;color:inherit;font-weight:inherit}
 [data-theme] .sug button.link{background:none;border:0;box-shadow:none;outline:0}
+
+/* ===== impegno IA e lingua ===== */
+label.eff{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:10px 0 0;font-size:13px}
+label.eff select{width:auto;margin:0;padding:4px 8px;font-size:13px;border-radius:999px}
+label.eff + button.wide{margin-top:4px}
+.seg.lang{margin:0 0 6px}
